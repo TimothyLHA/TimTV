@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Category, SavedMagnet } from "@/lib/types";
-import { parseMagnet } from "@/lib/magnet";
+import { extractCleanTitleFromMagnet, parseMagnet } from "@/lib/magnet";
 import { detectMediaType, detectQualityTag, slugify } from "@/lib/detect";
+import type { LookupCandidate, NormalizedMetadata } from "@/lib/lookup";
 import { CANONICAL_GENRES, collectGenres, normalizeGenreList, primaryGenre, genreRank, type GenreSortMode } from "@/lib/genre";
 import CinemaDetailModal from "@/components/CinemaDetailModal";
 
@@ -91,10 +92,14 @@ export default function Dashboard() {
   const [detecting, setDetecting] = useState(false);
   const [genreFilter, setGenreFilter] = useState("");
   const [sortMode, setSortMode] = useState<GenreSortMode>("recent");
+  const [candidates, setCandidates] = useState<LookupCandidate[]>([]);
   const detectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const categoriesRef = useRef<Category[]>([]);
   const adminSecretRef = useRef("");
   const autoCreateRef = useRef(true);
+  const autoTitleRef = useRef("");
+  const titleManualRef = useRef(false);
+  const lookupSeq = useRef(0);
 
   useEffect(() => { categoriesRef.current = categories; }, [categories]);
   useEffect(() => { adminSecretRef.current = adminSecret; }, [adminSecret]);
@@ -153,97 +158,132 @@ export default function Dashboard() {
     return sorted;
   }, [magnets, genreFilter, sortMode]);
 
+  function scheduleLookup(magnetUri: string, delay = 700) {
+    if (detectTimer.current) clearTimeout(detectTimer.current);
+    detectTimer.current = setTimeout(() => { runAutoDetect(magnetUri, true); }, delay);
+  }
+
   function onMagnetUriChange(value: string) {
     const parsed = parseMagnet(value);
-    const name = (parsed.displayName || "").trim();
-    const mediaType = name ? detectMediaType(name) : null;
-    const suggestedQuality = name ? detectQualityTag(name) : "";
-    const compatibleCategories = mediaType ? categories.filter((c) => c.media_type === mediaType) : categories;
+    const clean = extractCleanTitleFromMagnet(value);
+    const name = clean.title;
+    const mediaType = detectMediaType(name);
+    const suggestedQuality = detectQualityTag(parsed.displayName || "");
+    const compatibleCategories = categories.filter((c) => c.media_type === mediaType);
+    const prevAutoTitle = autoTitleRef.current;
+    autoTitleRef.current = name;
+    titleManualRef.current = false;
+    lookupSeq.current++;
+    setCandidates([]);
     setMagForm((prev) => {
       const currentCategory = categories.find((c) => c.id === prev.category_id);
       const categoryStillValid = currentCategory ? compatibleCategories.some((c) => c.id === currentCategory.id) : false;
-      const suggestedCategoryId = name ? suggestCategory(categories, name, mediaType || "movie") : "";
+      const suggestedCategoryId = name ? suggestCategory(categories, name, mediaType) : "";
       return {
         ...prev,
         magnet_uri: value,
         info_hash: parsed.infoHash || (value ? prev.info_hash : ""),
-        title: prev.title || name || "",
+        title: !titleManualRef.current && (prev.title === prevAutoTitle || !prev.title) ? name : prev.title,
         quality_tag: prev.quality_tag || suggestedQuality,
         category_id: prev.category_id && categoryStillValid ? prev.category_id : (suggestedCategoryId || prev.category_id)
       };
     });
 
-    if (detectTimer.current) clearTimeout(detectTimer.current);
-    if (parsed.infoHash) {
-      detectTimer.current = setTimeout(() => { runAutoDetect(value, true); }, 700);
+    if (parsed.infoHash) scheduleLookup(value);
+  }
+
+  async function applyLookupMetadata(meta: NormalizedMetadata, type: "movie" | "series", suggestedCategory: { name: string; slug: string; media_type: "movie" | "series" } | null, silent = false) {
+    let categoryId = "";
+    let categoryName = "";
+    const cats = categoriesRef.current;
+    const existing = suggestedCategory
+      ? cats.find((c) => c.slug === suggestedCategory.slug && c.media_type === type)
+      : null;
+
+    if (existing) {
+      categoryId = existing.id;
+      categoryName = existing.name;
+    } else if (autoCreateRef.current && adminSecretRef.current && suggestedCategory) {
+      const created = await api<{ category: Category }>("/api/categories", {
+        method: "POST",
+        body: JSON.stringify({ slug: suggestedCategory.slug, name: suggestedCategory.name, media_type: type, sort_order: 100 })
+      }, adminSecretRef.current);
+      categoryId = created.category.id;
+      categoryName = created.category.name;
+      await refresh();
+    } else {
+      const fallbackId = suggestCategory(cats, meta.title || "", type) || cats.find((c) => c.media_type === type)?.id || "";
+      categoryId = fallbackId;
+      categoryName = cats.find((c) => c.id === fallbackId)?.name || "";
     }
+
+    setMagForm((prev) => ({
+      ...prev,
+      title: !titleManualRef.current && (!prev.title || prev.title === autoTitleRef.current) ? (meta.title || prev.title) : prev.title,
+      imdb_id: meta.imdb_id || prev.imdb_id,
+      release_year: meta.release_year || prev.release_year,
+      poster_url: meta.poster_url || prev.poster_url,
+      background_url: meta.background_url || prev.background_url,
+      logo_url: meta.logo_url || prev.logo_url,
+      imdb_rating: meta.imdb_rating || prev.imdb_rating,
+      runtime: meta.runtime || prev.runtime,
+      description: meta.description || prev.description,
+      genres: meta.genres.length ? meta.genres.join(", ") : prev.genres,
+      cast_members: meta.cast_members.length ? meta.cast_members.join(", ") : prev.cast_members,
+      directors: meta.directors.length ? meta.directors.join(", ") : prev.directors,
+      trailer_yt_id: meta.trailer_yt_id || prev.trailer_yt_id,
+      category_id: prev.category_id && cats.some((c) => c.id === prev.category_id && c.media_type === type) ? prev.category_id : categoryId
+    }));
+    autoTitleRef.current = meta.title || autoTitleRef.current;
+    if (!silent) setMsg(`Metadata loaded: "${meta.title}"${categoryName ? ` · Category: ${categoryName}` : ""}`);
   }
 
   async function runAutoDetect(magnetUri: string, silent = false) {
     const parsed = parseMagnet(magnetUri);
-    if (!parsed.infoHash) { if (!silent) setErr("Paste a valid magnet link first"); return; }
+    if (!parsed.infoHash && !parsed.displayName) { if (!silent) setErr("Paste a valid magnet link first"); return; }
+    const seq = ++lookupSeq.current;
     setDetecting(true);
     if (!silent) setErr(null);
     try {
-      const res = await fetch("/api/auto-detect", {
+      const res = await fetch("/api/lookup-magnet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ magnet_uri: magnetUri })
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error((json as any)?.error || `Auto-detect failed (${res.status})`);
-      const d = (json as any).detected;
-      const type: "movie" | "series" = d.media_type === "series" ? "series" : "movie";
-
-      let categoryId = "";
-      let categoryName = "";
-      const cats = categoriesRef.current;
-      const suggested = d.suggested_category;
-      const existing = suggested
-        ? cats.find((c) => c.slug === suggested.slug && c.media_type === type)
-        : null;
-
-      if (existing) {
-        categoryId = existing.id;
-        categoryName = existing.name;
-      } else if (autoCreateRef.current && adminSecretRef.current && suggested) {
-        const created = await api<{ category: Category }>("/api/categories", {
-          method: "POST",
-          body: JSON.stringify({ slug: suggested.slug, name: suggested.name, media_type: type, sort_order: 100 })
-        }, adminSecretRef.current);
-        categoryId = created.category.id;
-        categoryName = created.category.name;
-        await refresh();
-      } else {
-        const fallbackId = suggestCategory(cats, d.title || "", type) || cats.find((c) => c.media_type === type)?.id || "";
-        categoryId = fallbackId;
-        categoryName = cats.find((c) => c.id === fallbackId)?.name || "";
-      }
-
-      setMagForm((prev) => ({
-        ...prev,
-        info_hash: d.info_hash || prev.info_hash,
-        title: prev.title || d.title || "",
-        imdb_id: prev.imdb_id || d.imdb_id || "",
-        release_year: prev.release_year || d.release_year || "",
-        quality_tag: prev.quality_tag || d.quality_tag || "",
-        poster_url: prev.poster_url || d.poster_url || "",
-        background_url: prev.background_url || d.background_url || "",
-        logo_url: prev.logo_url || d.logo_url || "",
-        imdb_rating: prev.imdb_rating || d.imdb_rating || "",
-        runtime: prev.runtime || d.runtime || "",
-        description: prev.description || d.description || "",
-        genres: prev.genres || (Array.isArray(d.genres) ? d.genres.join(", ") : ""),
-        cast_members: prev.cast_members || (Array.isArray(d.cast_members) ? d.cast_members.join(", ") : ""),
-        directors: prev.directors || (Array.isArray(d.directors) ? d.directors.join(", ") : ""),
-        trailer_yt_id: prev.trailer_yt_id || d.trailer_yt_id || "",
-        category_id: prev.category_id && cats.some((c) => c.id === prev.category_id && c.media_type === type) ? prev.category_id : categoryId
-      }));
-      if (!silent) setMsg(`Auto-detected "${d.title}"${categoryName ? ` · Category: ${categoryName}` : ""}`);
+      if (!res.ok) throw new Error((json as any)?.error || `Metadata lookup failed (${res.status})`);
+      if (seq !== lookupSeq.current) return;
+      const type: "movie" | "series" = json.media_type === "series" ? "series" : "movie";
+      setCandidates(Array.isArray(json.candidates) ? json.candidates : []);
+      await applyLookupMetadata(json.metadata, type, json.suggested_category || null, silent);
     } catch (e: any) {
-      if (!silent) setErr(e.message || "Auto-detect failed");
+      if (seq === lookupSeq.current && !silent) setErr(e.message || "Metadata lookup failed");
     } finally {
-      setDetecting(false);
+      if (seq === lookupSeq.current) setDetecting(false);
+    }
+  }
+
+  async function switchMatch(candidate: LookupCandidate) {
+    const seq = ++lookupSeq.current;
+    setDetecting(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/lookup-magnet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imdb_id: candidate.imdb_id, media_type: candidate.media_type })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((json as any)?.error || `Match lookup failed (${res.status})`);
+      if (seq !== lookupSeq.current) return;
+      const type: "movie" | "series" = candidate.media_type === "series" ? "series" : "movie";
+      const primaryGenre = Array.isArray(json.metadata?.genres) ? json.metadata.genres[0] : null;
+      const suggested = primaryGenre ? { name: primaryGenre, slug: slugify(primaryGenre), media_type: type } : null;
+      await applyLookupMetadata(json.metadata, type, suggested, false);
+    } catch (e: any) {
+      if (seq === lookupSeq.current) setErr(e.message || "Match lookup failed");
+    } finally {
+      if (seq === lookupSeq.current) setDetecting(false);
     }
   }
 
@@ -336,6 +376,10 @@ export default function Dashboard() {
   }
 
   function editMagnet(m: SavedMagnet) {
+    titleManualRef.current = true;
+    autoTitleRef.current = "";
+    lookupSeq.current++;
+    setCandidates([]);
     setMagForm({
       id: m.id, category_id: m.category_id, title: m.title, imdb_id: m.imdb_id || "", poster_url: m.poster_url || "",
       magnet_uri: m.magnet_uri, info_hash: m.info_hash, file_idx: m.file_idx?.toString() ?? "", quality_tag: m.quality_tag || "", notes: m.notes || "",
@@ -429,18 +473,57 @@ export default function Dashboard() {
                 <option value="">Select category</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.media_type})</option>)}
               </select>
-              <textarea placeholder="magnet:?xt=urn:btih:..." value={magForm.magnet_uri} onChange={(e) => onMagnetUriChange(e.target.value)} rows={3} required />
+              <textarea
+                placeholder="magnet:?xt=urn:btih:..."
+                value={magForm.magnet_uri}
+                onChange={(e) => onMagnetUriChange(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData("text");
+                  if (pasted.includes("magnet:") && parseMagnet(pasted.trim()).displayName) {
+                    e.preventDefault();
+                    onMagnetUriChange(pasted.trim());
+                    scheduleLookup(pasted.trim(), 100);
+                  }
+                }}
+                rows={3}
+                required
+              />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-xs text-slate-300">
                   <input type="checkbox" checked={autoCreateCategory} onChange={(e) => setAutoCreateCategory(e.target.checked)} className="h-4 w-4 accent-cyan-500" />
                   Auto-create category from detected genre
                 </label>
-                <button type="button" className="bg-cyan-700 hover:bg-cyan-600 text-white" onClick={() => runAutoDetect(magForm.magnet_uri, false)} disabled={detecting || !magForm.magnet_uri}>
-                  {detecting ? "Detecting..." : "Detect from Magnet"}
-                </button>
+                <div className="flex items-center gap-2">
+                  {detecting && <span className="text-xs text-cyan-300">Fetching metadata from Cinemeta...</span>}
+                  <button type="button" className="bg-cyan-700 hover:bg-cyan-600 text-white disabled:opacity-50" onClick={() => runAutoDetect(magForm.magnet_uri, false)} disabled={detecting || !magForm.magnet_uri}>
+                    {detecting ? "Fetching..." : "Fetch Metadata"}
+                  </button>
+                </div>
               </div>
+              {candidates.length > 1 && (
+                <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-3">
+                  <div className="mb-2 text-xs font-medium text-slate-300">Switch match</div>
+                  <div className="flex flex-wrap gap-2">
+                    {candidates.map((c) => (
+                      <button
+                        key={c.imdb_id}
+                        type="button"
+                        onClick={() => switchMatch(c)}
+                        disabled={detecting || c.imdb_id === magForm.imdb_id}
+                        className={`flex items-center gap-2 rounded-lg border px-2 py-1 text-left text-xs ${c.imdb_id === magForm.imdb_id ? "border-cyan-500 bg-cyan-900/40 text-cyan-100" : "border-slate-700 bg-slate-800 text-slate-200 hover:border-cyan-500"}`}
+                      >
+                        {c.poster_url && <img src={c.poster_url} alt="" className="h-9 w-6 rounded object-cover" />}
+                        <span>
+                          <span className="block font-medium">{c.title}</span>
+                          <span className="block text-slate-400">{c.media_type}{c.release_year ? ` · ${c.release_year}` : ""} · {c.imdb_id}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
-                <input placeholder="Title (auto-suggested from dn)" value={magForm.title} onChange={(e) => setMagForm({ ...magForm, title: e.target.value })} required />
+                <input placeholder="Title (auto-filled from Cinemeta)" value={magForm.title} onChange={(e) => { titleManualRef.current = true; setMagForm({ ...magForm, title: e.target.value }); }} required />
                 <div className="flex gap-2">
                   <input placeholder="IMDB ID (tt...)" value={magForm.imdb_id} onChange={(e) => setMagForm({ ...magForm, imdb_id: e.target.value })} className="w-full" />
                   <button type="button" className="bg-amber-600 hover:bg-amber-500 text-white whitespace-nowrap" onClick={autoFillFromCinemeta} disabled={busy}>Auto-fill</button>
@@ -462,10 +545,10 @@ export default function Dashboard() {
               <textarea placeholder="Description / synopsis" value={magForm.description} onChange={(e) => setMagForm({ ...magForm, description: e.target.value })} rows={3} />
               <textarea placeholder="Notes" value={magForm.notes} onChange={(e) => setMagForm({ ...magForm, notes: e.target.value })} rows={2} />
               <div className="text-xs text-slate-400">Parsed hash: <span className="font-mono text-slate-200">{magForm.info_hash || "(none)"}</span>{selectedCategoryName ? ` · Category: ${selectedCategoryName}` : ""}</div>
-              <div className="text-xs text-slate-500">Pasting a magnet auto-detects IMDb ID, title, year, quality, and full cinema metadata via Cinemeta, then auto-creates/selects a genre category (requires Admin Secret + checkbox).</div>
+              <div className="text-xs text-slate-500">Pasting a magnet automatically cleans the title, searches Cinemeta, and fills IMDb ID, poster, background, logo, year, runtime, rating, synopsis, genres, cast, directors, and trailer. Use "Switch match" to pick another result, or edit any field manually.</div>
               <div className="flex gap-2">
                 <button disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white" type="submit">{magForm.id ? "Update Magnet" : "Save Magnet"}</button>
-                {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm(emptyMagnet)}>Cancel</button>}
+                {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => { titleManualRef.current = false; autoTitleRef.current = ""; lookupSeq.current++; setCandidates([]); setMagForm(emptyMagnet); }}>Cancel</button>}
               </div>
             </form>
           </div>

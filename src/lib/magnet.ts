@@ -59,3 +59,51 @@ export function parseMagnet(magnetUri: string): { infoHash: string | null; displ
 export function isValidInfoHash(hash: string): boolean {
   return /^[a-f0-9]{40}$/.test(hash);
 }
+
+const KNOWN_GROUPS = [
+  "RARBG", "YTS", "YIFY", "NTB", "SPARKS", "FGT", "STO", "FLUX", "PLA", "PSA",
+  "REWARD", "HUD", "CORP", "GECKOS", "EVO", "NHANC3", "TINYTIGERS", "SICFOI",
+  "PAYBACK", "KILLERS", "VXT", "DRM", "CRWSADE", "D3G", "TEAM",
+  "CRF", "DEFLATE", "LAMA", "GAZ", "GHOST", "LOKI", "ETRG", "TORMENT",
+  "SHADOW", "SKY", "W4NK3R", "FILM", "MOVIES", "HD", "CAM", "TS"
+];
+
+const RELEASE_TAG_PATTERNS: RegExp[] = [
+  /\b(?:2160p|1080p|720p|480p|360p|4k|uhd|hdr10\+|hdr10|hdr|dolby\s*vision|\bdv\b|10bit|8bit|12bit)\b/gi,
+  /\b(?:remux|web-?dl|web-?rip|bluray|blu-?ray|brrip|bdrip|bd25|bd50|dvd|hdtv|hdrip|cam|telesync|screener|r5)\b/gi,
+  /\b(?:x264|x265|h264|h265|hevc|av1|avc|vc-?1|mpeg-?2)\b/gi,
+  /\b(?:aac|ac3|eac3|ddp|dd\+?|dts-?hd|dts|atmos|truehd|flac|mp3|5\.1|7\.1|2\.0|dual|multi)\b/gi,
+  /\b(?:proper|repack|rerip|unrated|director'?s\s*cut|open\s*matte|complete|internal|limited|retail|extended)\b/gi,
+  /\b(?:s\d{1,2}e\d{1,2}(?:e\d{1,2})?|\d{1,2}x\d{1,2}|season\s*\d{1,2}|episode\s*\d{1,2}|e\d{1,2})\b/gi
+];
+
+export function extractCleanTitleFromMagnet(magnetUri: string): { title: string; year: string | null; rawName: string } {
+  const { displayName } = parseMagnet(magnetUri);
+  const rawName = (displayName || "").trim();
+  if (!rawName) return { title: "", year: null, rawName: "" };
+
+  let text = rawName.replace(/[._]+/g, " ").replace(/-/g, " ");
+  const yearMatch = text.match(/\b(19\d{2}|20\d{2})\b/);
+  const year = yearMatch ? yearMatch[1] : null;
+
+  text = text.replace(/\[[^\]]*\]/g, " ");
+  text = text.replace(/\(([^)]*)\)/g, (full, inner: string) => {
+    if (/\b(19\d{2}|20\d{2})\b/i.test(inner)) return " ";
+    return RELEASE_TAG_PATTERNS.some((p) => { p.lastIndex = 0; return p.test(inner); }) ? " " : full;
+  });
+
+  for (const pattern of RELEASE_TAG_PATTERNS) {
+    text = text.replace(pattern, " ");
+  }
+
+  const tokens = text.split(/\s+/).map((t) => t.trim()).filter(Boolean);
+  while (tokens.length > 1 && KNOWN_GROUPS.includes(tokens[tokens.length - 1].toUpperCase())) {
+    tokens.pop();
+  }
+  while (tokens.length > 1 && /^[a-z0-9]{2,12}$/i.test(tokens[tokens.length - 1]) && tokens[tokens.length - 1] === tokens[tokens.length - 1].toUpperCase() && !/[aeiou]/i.test(tokens[tokens.length - 1])) {
+    tokens.pop();
+  }
+
+  const title = tokens.join(" ").replace(/\s+,/g, ",").replace(/,\s*/g, ", ").trim();
+  return { title: title || rawName, year, rawName };
+}

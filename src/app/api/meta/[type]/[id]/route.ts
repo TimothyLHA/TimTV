@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { getServiceSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
 import { fetchCinemetaMeta, normalizeDirector, pickTrailerYtId } from "@/lib/cinemeta";
+import { searchCinemetaBestMatch } from "@/lib/lookup";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 
 function parseId(id: string): { imdbId: string | null; uuid: string | null } {
@@ -30,7 +31,13 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
     const row = data as unknown as SavedMagnet;
     const imdb = row.imdb_id || (imdbId && imdbId.startsWith("tt") ? imdbId : null);
     const missing = !row.logo_url || !row.background_url || !row.description || !row.runtime || !row.imdb_rating || !row.release_year || !row.genres?.length || !row.cast_members?.length || !row.directors?.length || !row.trailer_yt_id;
-    const cinemeta = (imdb && missing) ? await fetchCinemetaMeta(type, imdb) : null;
+    let cinemeta = (imdb && missing) ? await fetchCinemetaMeta(type, imdb) : null;
+    if (!cinemeta && missing && row.title) {
+      const found = await searchCinemetaBestMatch(type, row.title, row.release_year || undefined);
+      if (found?.id && /^tt\d+$/.test(found.id)) {
+        cinemeta = await fetchCinemetaMeta(type, found.id) || found;
+      }
+    }
 
     const logo = row.logo_url || cinemeta?.logo || undefined;
     const background = row.background_url || cinemeta?.background || row.poster_url || cinemeta?.poster || undefined;
