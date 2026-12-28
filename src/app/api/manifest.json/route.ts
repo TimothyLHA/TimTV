@@ -1,6 +1,7 @@
 import { getPublicSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
 import type { Category, StremioManifest } from "@/lib/types";
+import { getErrorMessage } from "@/lib/errors";
 
 export async function GET() {
   try {
@@ -26,8 +27,7 @@ export async function GET() {
     };
     return jsonWithCors(manifest);
   } catch (e) {
-    const message = e instanceof Error ? e.message : "Failed to build manifest";
-    return jsonWithCors({ error: message }, { status: 500 });
+    return jsonWithCors({ error: getErrorMessage(e, "Failed to build manifest") }, { status: 500 });
   }
 }
 

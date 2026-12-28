@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPublicSupabase, getServiceSupabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/auth";
 import { parseMagnet, isValidInfoHash } from "@/lib/magnet";
+import { getErrorMessage } from "@/lib/errors";
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ magnets: data || [] });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to load magnets" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to load magnets") }, { status: 500 });
   }
 }
 
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ magnet: data }, { status: 201 });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to create magnet" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to create magnet") }, { status: 500 });
   }
 }
 
@@ -68,7 +69,7 @@ export async function PUT(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ magnet: data });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to update magnet" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to update magnet") }, { status: 500 });
   }
 }
 
@@ -83,6 +84,7 @@ export async function DELETE(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to delete magnet" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to delete magnet") }, { status: 500 });
   }
 }
+

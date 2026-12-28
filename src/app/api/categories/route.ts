@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPublicSupabase, getServiceSupabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/errors";
 
 export async function GET() {
   try {
@@ -9,7 +10,7 @@ export async function GET() {
     if (error) throw error;
     return NextResponse.json({ categories: data || [] });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to load categories" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to load categories") }, { status: 500 });
   }
 }
 
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ category: data }, { status: 201 });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to create category" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to create category") }, { status: 500 });
   }
 }
 
@@ -56,7 +57,7 @@ export async function PUT(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ category: data });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to update category" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to update category") }, { status: 500 });
   }
 }
 
@@ -71,6 +72,6 @@ export async function DELETE(req: NextRequest) {
     if (error) throw error;
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to delete category" }, { status: 500 });
+    return NextResponse.json({ error: getErrorMessage(e, "Failed to delete category") }, { status: 500 });
   }
 }
