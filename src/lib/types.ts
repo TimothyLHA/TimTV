@@ -20,6 +20,16 @@ export interface SavedMagnet {
   file_idx: number | null;
   quality_tag: string | null;
   notes: string | null;
+  logo_url: string | null;
+  background_url: string | null;
+  release_year: string | null;
+  runtime: string | null;
+  imdb_rating: string | null;
+  description: string | null;
+  genres: string[] | null;
+  cast_members: string[] | null;
+  directors: string[] | null;
+  trailer_yt_id: string | null;
   created_at: string;
   categories?: Pick<Category, "id" | "slug" | "name" | "media_type"> | null;
 }

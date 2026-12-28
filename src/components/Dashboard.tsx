@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Category, SavedMagnet } from "@/lib/types";
 import { parseMagnet } from "@/lib/magnet";
+import CinemaDetailModal from "@/components/CinemaDetailModal";
 
 type MagnetForm = {
   id?: string;
@@ -15,9 +16,26 @@ type MagnetForm = {
   file_idx: string;
   quality_tag: string;
   notes: string;
+  logo_url: string;
+  background_url: string;
+  release_year: string;
+  runtime: string;
+  imdb_rating: string;
+  description: string;
+  genres: string;
+  cast_members: string;
+  directors: string;
+  trailer_yt_id: string;
 };
 
-const emptyMagnet: MagnetForm = { category_id: "", title: "", imdb_id: "", poster_url: "", magnet_uri: "", info_hash: "", file_idx: "", quality_tag: "", notes: "" };
+const emptyMagnet: MagnetForm = {
+  category_id: "", title: "", imdb_id: "", poster_url: "", magnet_uri: "", info_hash: "", file_idx: "", quality_tag: "", notes: "",
+  logo_url: "", background_url: "", release_year: "", runtime: "", imdb_rating: "", description: "", genres: "", cast_members: "", directors: "", trailer_yt_id: ""
+};
+
+function arrToText(v: unknown): string {
+  return Array.isArray(v) ? v.join(", ") : (typeof v === "string" ? v : "");
+}
 
 function detectMediaType(name: string): "movie" | "series" {
   return /\b(S\d{1,2}E\d{1,2}|Season\s?\d+|Episode\s?\d+|Complete\s+Series)\b/i.test(name) ? "series" : "movie";
@@ -41,7 +59,7 @@ function suggestCategory(categories: Category[], name: string, mediaType: "movie
   const lower = name.toLowerCase();
   const pool = categories.filter((c) => c.media_type === mediaType);
   const rules: Array<{ test: (s: string) => boolean; slugHints: string[]; nameHints: string[] }> = [
-    { test: (s) => /dolby.?vision|\bdv\b/.test(s) || /2160p|4k|uhd/.test(s) && /hdr|dv/.test(s), slugHints: ["4k", "dolby", "vision"], nameHints: ["dolby", "vision", "4k"] },
+    { test: (s) => /dolby.?vision|\bdv\b/.test(s) || (/2160p|4k|uhd/.test(s) && /hdr|dv/.test(s)), slugHints: ["4k", "dolby", "vision"], nameHints: ["dolby", "vision", "4k"] },
     { test: (s) => /imax/.test(s), slugHints: ["imax"], nameHints: ["imax"] },
     { test: (s) => /2160p|4k|uhd/.test(s), slugHints: ["4k", "uhd"], nameHints: ["4k", "uhd"] },
     { test: (s) => /1080p/.test(s), slugHints: ["1080p"], nameHints: ["1080p"] },
@@ -67,6 +85,12 @@ async function api<T>(path: string, opts: RequestInit = {}, adminSecret?: string
   return data as T;
 }
 
+type PreviewMeta = {
+  id: string; type: "movie" | "series"; name: string; poster?: string; background?: string; logo?: string;
+  description?: string; releaseInfo?: string; runtime?: string; imdbRating?: string; genres?: string[];
+  cast?: string[]; director?: string[] | string; trailers?: { source?: string; type?: string }[];
+};
+
 export default function Dashboard() {
   const [adminSecret, setAdminSecret] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
@@ -75,10 +99,10 @@ export default function Dashboard() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [origin, setOrigin] = useState("");
-
   const [catForm, setCatForm] = useState({ id: "", slug: "", name: "", media_type: "movie", sort_order: "0" });
   const [magForm, setMagForm] = useState<MagnetForm>(emptyMagnet);
   const [filterCategory, setFilterCategory] = useState("");
+  const [preview, setPreview] = useState<PreviewMeta | null>(null);
 
   useEffect(() => { setOrigin(window.location.origin); const s = localStorage.getItem("timtv_admin_secret"); if (s) setAdminSecret(s); }, []);
   useEffect(() => { if (adminSecret) localStorage.setItem("timtv_admin_secret", adminSecret); }, [adminSecret]);
@@ -97,6 +121,7 @@ export default function Dashboard() {
   const manifestUrl = origin ? `${origin}/manifest.json` : "/manifest.json";
   const stremioUrl = manifestUrl.startsWith("http") ? manifestUrl.replace(/^https?:/, "stremio:") : manifestUrl;
   const selectedCategoryName = useMemo(() => categories.find((c) => c.id === magForm.category_id)?.name || "", [categories, magForm.category_id]);
+  const selectedCategoryType = useMemo(() => categories.find((c) => c.id === magForm.category_id)?.media_type || "movie", [categories, magForm.category_id]);
 
   function onMagnetUriChange(value: string) {
     const parsed = parseMagnet(value);
@@ -123,6 +148,50 @@ export default function Dashboard() {
     await navigator.clipboard.writeText(text);
     setMsg(`${label} copied`);
     setTimeout(() => setMsg(null), 1500);
+  }
+
+  async function autoFillFromCinemeta() {
+    const imdb = magForm.imdb_id.trim();
+    if (!/^tt\d+$/.test(imdb)) { setErr("Enter a valid IMDb ID (tt...) first"); return; }
+    setBusy(true); setErr(null);
+    try {
+      const type = selectedCategoryType;
+      const res = await fetch(`https://v3-cinemeta.strem.fun/meta/${type}/${encodeURIComponent(imdb)}.json`);
+      if (!res.ok) throw new Error(`Cinemeta lookup failed (${res.status})`);
+      const json = await res.json();
+      const meta = json?.meta;
+      if (!meta) throw new Error("No Cinemeta metadata found");
+      const directors = Array.isArray(meta.director) ? meta.director : (meta.director ? [meta.director] : []);
+      const trailer = (meta.trailers || []).find((t: any) => t?.source)?.source || "";
+      setMagForm((prev) => ({
+        ...prev,
+        title: prev.title || meta.name || "",
+        poster_url: prev.poster_url || meta.poster || "",
+        background_url: prev.background_url || meta.background || meta.poster || "",
+        logo_url: prev.logo_url || meta.logo || "",
+        release_year: prev.release_year || (meta.releaseInfo ? String(meta.releaseInfo).slice(0, 4) : ""),
+        runtime: prev.runtime || meta.runtime || "",
+        imdb_rating: prev.imdb_rating || meta.imdbRating || "",
+        description: prev.description || meta.description || "",
+        genres: prev.genres || (Array.isArray(meta.genres) ? meta.genres.join(", ") : ""),
+        cast_members: prev.cast_members || (Array.isArray(meta.cast) ? meta.cast.slice(0, 12).join(", ") : ""),
+        directors: prev.directors || directors.join(", "),
+        trailer_yt_id: prev.trailer_yt_id || trailer,
+      }));
+      setMsg("Cinemeta metadata auto-filled");
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function openPreview(m: SavedMagnet) {
+    setBusy(true); setErr(null);
+    try {
+      const type = m.categories?.media_type || "movie";
+      const id = m.imdb_id || `timtv:${m.id}`;
+      const res = await fetch(`/api/meta/${type}/${encodeURIComponent(id)}.json`, { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to load preview");
+      setPreview(json.meta as PreviewMeta);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   }
 
   async function saveCategory(e: React.FormEvent) {
@@ -161,6 +230,16 @@ export default function Dashboard() {
     setBusy(true); setErr(null);
     try { await api(`/api/magnets?id=${encodeURIComponent(id)}`, { method: "DELETE" }, adminSecret); await refresh(); }
     catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  function editMagnet(m: SavedMagnet) {
+    setMagForm({
+      id: m.id, category_id: m.category_id, title: m.title, imdb_id: m.imdb_id || "", poster_url: m.poster_url || "",
+      magnet_uri: m.magnet_uri, info_hash: m.info_hash, file_idx: m.file_idx?.toString() ?? "", quality_tag: m.quality_tag || "", notes: m.notes || "",
+      logo_url: m.logo_url || "", background_url: m.background_url || "", release_year: m.release_year || "", runtime: m.runtime || "", imdb_rating: m.imdb_rating || "",
+      description: m.description || "", genres: arrToText(m.genres), cast_members: arrToText(m.cast_members), directors: arrToText(m.directors), trailer_yt_id: m.trailer_yt_id || ""
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   return (
@@ -250,15 +329,28 @@ export default function Dashboard() {
               <textarea placeholder="magnet:?xt=urn:btih:..." value={magForm.magnet_uri} onChange={(e) => onMagnetUriChange(e.target.value)} rows={3} required />
               <div className="grid gap-3 sm:grid-cols-2">
                 <input placeholder="Title (auto-suggested from dn)" value={magForm.title} onChange={(e) => setMagForm({ ...magForm, title: e.target.value })} required />
-                <input placeholder="IMDB ID (tt...)" value={magForm.imdb_id} onChange={(e) => setMagForm({ ...magForm, imdb_id: e.target.value })} />
+                <div className="flex gap-2">
+                  <input placeholder="IMDB ID (tt...)" value={magForm.imdb_id} onChange={(e) => setMagForm({ ...magForm, imdb_id: e.target.value })} className="w-full" />
+                  <button type="button" className="bg-amber-600 hover:bg-amber-500 text-white whitespace-nowrap" onClick={autoFillFromCinemeta} disabled={busy}>Auto-fill</button>
+                </div>
                 <input placeholder="Info hash (auto-parsed)" value={magForm.info_hash} onChange={(e) => setMagForm({ ...magForm, info_hash: e.target.value.toLowerCase() })} />
                 <input placeholder="File index (optional)" value={magForm.file_idx} onChange={(e) => setMagForm({ ...magForm, file_idx: e.target.value })} />
                 <input placeholder="Quality tag (4K DV, 1080p...)" value={magForm.quality_tag} onChange={(e) => setMagForm({ ...magForm, quality_tag: e.target.value })} />
                 <input placeholder="Poster URL" value={magForm.poster_url} onChange={(e) => setMagForm({ ...magForm, poster_url: e.target.value })} />
+                <input placeholder="Logo URL" value={magForm.logo_url} onChange={(e) => setMagForm({ ...magForm, logo_url: e.target.value })} />
+                <input placeholder="Background URL" value={magForm.background_url} onChange={(e) => setMagForm({ ...magForm, background_url: e.target.value })} />
+                <input placeholder="Release year (2024)" value={magForm.release_year} onChange={(e) => setMagForm({ ...magForm, release_year: e.target.value })} />
+                <input placeholder="Runtime (2h 10m)" value={magForm.runtime} onChange={(e) => setMagForm({ ...magForm, runtime: e.target.value })} />
+                <input placeholder="IMDb rating (8.4)" value={magForm.imdb_rating} onChange={(e) => setMagForm({ ...magForm, imdb_rating: e.target.value })} />
+                <input placeholder="Trailer YouTube ID" value={magForm.trailer_yt_id} onChange={(e) => setMagForm({ ...magForm, trailer_yt_id: e.target.value })} />
               </div>
+              <input placeholder="Genres (comma separated)" value={magForm.genres} onChange={(e) => setMagForm({ ...magForm, genres: e.target.value })} />
+              <input placeholder="Cast (comma separated)" value={magForm.cast_members} onChange={(e) => setMagForm({ ...magForm, cast_members: e.target.value })} />
+              <input placeholder="Directors (comma separated)" value={magForm.directors} onChange={(e) => setMagForm({ ...magForm, directors: e.target.value })} />
+              <textarea placeholder="Description / synopsis" value={magForm.description} onChange={(e) => setMagForm({ ...magForm, description: e.target.value })} rows={3} />
               <textarea placeholder="Notes" value={magForm.notes} onChange={(e) => setMagForm({ ...magForm, notes: e.target.value })} rows={2} />
               <div className="text-xs text-slate-400">Parsed hash: <span className="font-mono text-slate-200">{magForm.info_hash || "(none)"}</span>{selectedCategoryName ? ` · Category: ${selectedCategoryName}` : ""}</div>
-              <div className="text-xs text-slate-500">Auto-detect: title/hash from magnet `dn`/`xt`, quality tag from name, and category suggestion (4K/DV/IMAX/series) when a matching category exists.</div>
+              <div className="text-xs text-slate-500">Auto-detect: magnet dn/hash/quality/category. Use "Auto-fill" to pull poster/logo/background/cast/genres/runtime/rating from Cinemeta by IMDb ID.</div>
               <div className="flex gap-2">
                 <button disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white" type="submit">{magForm.id ? "Update Magnet" : "Save Magnet"}</button>
                 {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm(emptyMagnet)}>Cancel</button>}
@@ -304,18 +396,8 @@ export default function Dashboard() {
                     </td>
                     <td className="py-2 pr-3">
                       <div className="flex flex-wrap gap-2">
-                        <button className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm({
-                          id: m.id,
-                          category_id: m.category_id,
-                          title: m.title,
-                          imdb_id: m.imdb_id || "",
-                          poster_url: m.poster_url || "",
-                          magnet_uri: m.magnet_uri,
-                          info_hash: m.info_hash,
-                          file_idx: m.file_idx?.toString() ?? "",
-                          quality_tag: m.quality_tag || "",
-                          notes: m.notes || ""
-                        })}>Edit</button>
+                        <button className="bg-indigo-700 hover:bg-indigo-600" onClick={() => openPreview(m)}>Preview</button>
+                        <button className="bg-slate-700 hover:bg-slate-600" onClick={() => editMagnet(m)}>Edit</button>
                         <button className="bg-rose-700 hover:bg-rose-600" onClick={() => deleteMagnet(m.id)}>Delete</button>
                       </div>
                     </td>
@@ -329,6 +411,15 @@ export default function Dashboard() {
           </div>
         </section>
       </div>
+
+      {preview && (
+        <CinemaDetailModal
+          meta={preview}
+          onClose={() => setPreview(null)}
+          onSave={() => { setMsg("Use the form to edit/save this entry"); setPreview(null); }}
+          onPlay={() => window.open(`/api/stream/${preview.type}/${encodeURIComponent(preview.id)}.json`, "_blank")}
+        />
+      )}
     </main>
   );
 }

@@ -21,6 +21,16 @@ create table if not exists public.saved_magnets (
   file_idx integer,
   quality_tag text,
   notes text,
+  logo_url text,
+  background_url text,
+  release_year text,
+  runtime text,
+  imdb_rating text,
+  description text,
+  genres text[],
+  cast_members text[],
+  directors text[],
+  trailer_yt_id text,
   created_at timestamptz not null default now(),
   constraint saved_magnets_info_hash_format check (info_hash ~ '^[a-f0-9]{40}$')
 );

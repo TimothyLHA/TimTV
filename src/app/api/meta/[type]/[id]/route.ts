@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { getServiceSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
+import { fetchCinemetaMeta, normalizeDirector, pickTrailerYtId } from "@/lib/cinemeta";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 
 function parseId(id: string): { imdbId: string | null; uuid: string | null } {
@@ -17,7 +18,7 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
     const supabase = getServiceSupabase();
     let query = supabase
       .from("saved_magnets")
-      .select("id,title,imdb_id,poster_url,notes,created_at,categories!inner(media_type)")
+      .select("id,title,imdb_id,poster_url,notes,created_at,logo_url,background_url,release_year,runtime,imdb_rating,description,genres,cast_members,directors,trailer_yt_id,categories!inner(media_type)")
       .eq("categories.media_type", type)
       .order("created_at", { ascending: false })
       .limit(1);
@@ -26,15 +27,40 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
     if (error) throw error;
     if (!data) return jsonWithCors({ meta: {} }, { status: 404 });
 
-    const row = data as unknown as Pick<SavedMagnet, "id" | "title" | "imdb_id" | "poster_url" | "notes" | "created_at">;
-    const meta = {
+    const row = data as unknown as SavedMagnet;
+    const imdb = row.imdb_id || (imdbId && imdbId.startsWith("tt") ? imdbId : null);
+    const missing = !row.logo_url || !row.background_url || !row.description || !row.runtime || !row.imdb_rating || !row.release_year || !row.genres?.length || !row.cast_members?.length || !row.directors?.length || !row.trailer_yt_id;
+    const cinemeta = (imdb && missing) ? await fetchCinemetaMeta(type, imdb) : null;
+
+    const logo = row.logo_url || cinemeta?.logo || undefined;
+    const background = row.background_url || cinemeta?.background || row.poster_url || cinemeta?.poster || undefined;
+    const poster = row.poster_url || cinemeta?.poster || undefined;
+    const description = row.description || cinemeta?.description || row.notes || "Saved in TimTV Vault.";
+    const releaseInfo = row.release_year || cinemeta?.releaseInfo || (row.created_at ? String(new Date(row.created_at).getFullYear()) : undefined);
+    const runtime = row.runtime || cinemeta?.runtime || undefined;
+    const imdbRating = row.imdb_rating || cinemeta?.imdbRating || undefined;
+    const genres = (row.genres && row.genres.length ? row.genres : cinemeta?.genres) || undefined;
+    const cast = (row.cast_members && row.cast_members.length ? row.cast_members : cinemeta?.cast) || undefined;
+    const director = (row.directors && row.directors.length ? row.directors : normalizeDirector(cinemeta?.director)) || undefined;
+    const trailerYtId = row.trailer_yt_id || pickTrailerYtId(cinemeta) || undefined;
+
+    const meta: Record<string, unknown> = {
       id: row.imdb_id || `timtv:${row.id}`,
       type,
-      name: row.title,
-      poster: row.poster_url || undefined,
-      description: row.notes || "Saved in TimTV Vault.",
-      releaseInfo: row.created_at ? String(new Date(row.created_at).getFullYear()) : undefined
+      name: row.title || cinemeta?.name || "Untitled",
+      poster,
+      background,
+      description,
+      releaseInfo,
     };
+    if (logo) meta.logo = logo;
+    if (runtime) meta.runtime = runtime;
+    if (imdbRating) meta.imdbRating = imdbRating;
+    if (genres && genres.length) meta.genres = genres;
+    if (cast && cast.length) meta.cast = cast;
+    if (director && director.length) meta.director = director;
+    if (trailerYtId) meta.trailers = [{ source: trailerYtId, type: "Trailer" }];
+
     return jsonWithCors({ meta });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Failed to load meta";

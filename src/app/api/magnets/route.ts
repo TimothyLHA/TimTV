@@ -18,6 +18,18 @@ export async function GET(req: NextRequest) {
   }
 }
 
+function toStringArray(value: unknown): string[] | null {
+  if (Array.isArray(value)) {
+    const arr = value.map((v) => String(v).trim()).filter(Boolean);
+    return arr.length ? arr : null;
+  }
+  if (typeof value === "string") {
+    const arr = value.split(",").map((v) => v.trim()).filter(Boolean);
+    return arr.length ? arr : null;
+  }
+  return null;
+}
+
 function normalizePayload(body: any) {
   const magnetUri = String(body.magnet_uri || "").trim();
   const parsed = parseMagnet(magnetUri);
@@ -32,7 +44,17 @@ function normalizePayload(body: any) {
     info_hash: infoHash,
     file_idx: body.file_idx === "" || body.file_idx === null || body.file_idx === undefined ? null : Number(body.file_idx),
     quality_tag: body.quality_tag ? String(body.quality_tag).trim() : null,
-    notes: body.notes ? String(body.notes).trim() : null
+    notes: body.notes ? String(body.notes).trim() : null,
+    logo_url: body.logo_url ? String(body.logo_url).trim() : null,
+    background_url: body.background_url ? String(body.background_url).trim() : null,
+    release_year: body.release_year ? String(body.release_year).trim() : null,
+    runtime: body.runtime ? String(body.runtime).trim() : null,
+    imdb_rating: body.imdb_rating ? String(body.imdb_rating).trim() : null,
+    description: body.description ? String(body.description).trim() : null,
+    genres: toStringArray(body.genres),
+    cast_members: toStringArray(body.cast_members),
+    directors: toStringArray(body.directors),
+    trailer_yt_id: body.trailer_yt_id ? String(body.trailer_yt_id).trim() : null
   };
 }
 
