@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Category, SavedMagnet } from "@/lib/types";
 import { parseMagnet } from "@/lib/magnet";
+import { detectMediaType, detectQualityTag, slugify } from "@/lib/detect";
 import CinemaDetailModal from "@/components/CinemaDetailModal";
 
 type MagnetForm = {
@@ -35,24 +36,6 @@ const emptyMagnet: MagnetForm = {
 
 function arrToText(v: unknown): string {
   return Array.isArray(v) ? v.join(", ") : (typeof v === "string" ? v : "");
-}
-
-function detectMediaType(name: string): "movie" | "series" {
-  return /\b(S\d{1,2}E\d{1,2}|Season\s?\d+|Episode\s?\d+|Complete\s+Series)\b/i.test(name) ? "series" : "movie";
-}
-
-function detectQualityTag(name: string): string {
-  const tags: string[] = [];
-  if (/\b(2160p|4k|uhd)\b/i.test(name)) tags.push("4K");
-  if (/\b(imax)\b/i.test(name)) tags.push("IMAX");
-  if (/\b(dolby[ ._-]?vision|\bdv\b)\b/i.test(name)) tags.push("Dolby Vision");
-  if (/\b(HDR10\+|HDR10|HDR)\b/i.test(name)) tags.push(name.match(/\b(HDR10\+|HDR10|HDR)\b/i)?.[0] || "HDR");
-  if (/\b(1080p)\b/i.test(name)) tags.push("1080p");
-  if (/\b(720p)\b/i.test(name)) tags.push("720p");
-  if (/\b(REMUX)\b/i.test(name)) tags.push("Remux");
-  if (/\b(WEB[-_. ]?DL|WEBRip)\b/i.test(name)) tags.push("WEB");
-  if (/\b(BluRay|BDRip)\b/i.test(name)) tags.push("BluRay");
-  return Array.from(new Set(tags)).join(" ");
 }
 
 function suggestCategory(categories: Category[], name: string, mediaType: "movie" | "series") {
@@ -103,6 +86,16 @@ export default function Dashboard() {
   const [magForm, setMagForm] = useState<MagnetForm>(emptyMagnet);
   const [filterCategory, setFilterCategory] = useState("");
   const [preview, setPreview] = useState<PreviewMeta | null>(null);
+  const [autoCreateCategory, setAutoCreateCategory] = useState(true);
+  const [detecting, setDetecting] = useState(false);
+  const detectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const categoriesRef = useRef<Category[]>([]);
+  const adminSecretRef = useRef("");
+  const autoCreateRef = useRef(true);
+
+  useEffect(() => { categoriesRef.current = categories; }, [categories]);
+  useEffect(() => { adminSecretRef.current = adminSecret; }, [adminSecret]);
+  useEffect(() => { autoCreateRef.current = autoCreateCategory; }, [autoCreateCategory]);
 
   useEffect(() => { setOrigin(window.location.origin); const s = localStorage.getItem("timtv_admin_secret"); if (s) setAdminSecret(s); }, []);
   useEffect(() => { if (adminSecret) localStorage.setItem("timtv_admin_secret", adminSecret); }, [adminSecret]);
@@ -142,6 +135,79 @@ export default function Dashboard() {
         category_id: prev.category_id && categoryStillValid ? prev.category_id : (suggestedCategoryId || prev.category_id)
       };
     });
+
+    if (detectTimer.current) clearTimeout(detectTimer.current);
+    if (parsed.infoHash) {
+      detectTimer.current = setTimeout(() => { runAutoDetect(value, true); }, 700);
+    }
+  }
+
+  async function runAutoDetect(magnetUri: string, silent = false) {
+    const parsed = parseMagnet(magnetUri);
+    if (!parsed.infoHash) { if (!silent) setErr("Paste a valid magnet link first"); return; }
+    setDetecting(true);
+    if (!silent) setErr(null);
+    try {
+      const res = await fetch("/api/auto-detect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ magnet_uri: magnetUri })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((json as any)?.error || `Auto-detect failed (${res.status})`);
+      const d = (json as any).detected;
+      const type: "movie" | "series" = d.media_type === "series" ? "series" : "movie";
+
+      let categoryId = "";
+      let categoryName = "";
+      const cats = categoriesRef.current;
+      const suggested = d.suggested_category;
+      const existing = suggested
+        ? cats.find((c) => c.slug === suggested.slug && c.media_type === type)
+        : null;
+
+      if (existing) {
+        categoryId = existing.id;
+        categoryName = existing.name;
+      } else if (autoCreateRef.current && adminSecretRef.current && suggested) {
+        const created = await api<{ category: Category }>("/api/categories", {
+          method: "POST",
+          body: JSON.stringify({ slug: suggested.slug, name: suggested.name, media_type: type, sort_order: 100 })
+        }, adminSecretRef.current);
+        categoryId = created.category.id;
+        categoryName = created.category.name;
+        await refresh();
+      } else {
+        const fallbackId = suggestCategory(cats, d.title || "", type) || cats.find((c) => c.media_type === type)?.id || "";
+        categoryId = fallbackId;
+        categoryName = cats.find((c) => c.id === fallbackId)?.name || "";
+      }
+
+      setMagForm((prev) => ({
+        ...prev,
+        info_hash: d.info_hash || prev.info_hash,
+        title: prev.title || d.title || "",
+        imdb_id: prev.imdb_id || d.imdb_id || "",
+        release_year: prev.release_year || d.release_year || "",
+        quality_tag: prev.quality_tag || d.quality_tag || "",
+        poster_url: prev.poster_url || d.poster_url || "",
+        background_url: prev.background_url || d.background_url || "",
+        logo_url: prev.logo_url || d.logo_url || "",
+        imdb_rating: prev.imdb_rating || d.imdb_rating || "",
+        runtime: prev.runtime || d.runtime || "",
+        description: prev.description || d.description || "",
+        genres: prev.genres || (Array.isArray(d.genres) ? d.genres.join(", ") : ""),
+        cast_members: prev.cast_members || (Array.isArray(d.cast_members) ? d.cast_members.join(", ") : ""),
+        directors: prev.directors || (Array.isArray(d.directors) ? d.directors.join(", ") : ""),
+        trailer_yt_id: prev.trailer_yt_id || d.trailer_yt_id || "",
+        category_id: prev.category_id && cats.some((c) => c.id === prev.category_id && c.media_type === type) ? prev.category_id : categoryId
+      }));
+      if (!silent) setMsg(`Auto-detected "${d.title}"${categoryName ? ` · Category: ${categoryName}` : ""}`);
+    } catch (e: any) {
+      if (!silent) setErr(e.message || "Auto-detect failed");
+    } finally {
+      setDetecting(false);
+    }
   }
 
   async function copy(text: string, label: string) {
@@ -327,6 +393,15 @@ export default function Dashboard() {
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.media_type})</option>)}
               </select>
               <textarea placeholder="magnet:?xt=urn:btih:..." value={magForm.magnet_uri} onChange={(e) => onMagnetUriChange(e.target.value)} rows={3} required />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={autoCreateCategory} onChange={(e) => setAutoCreateCategory(e.target.checked)} className="h-4 w-4 accent-cyan-500" />
+                  Auto-create category from detected genre
+                </label>
+                <button type="button" className="bg-cyan-700 hover:bg-cyan-600 text-white" onClick={() => runAutoDetect(magForm.magnet_uri, false)} disabled={detecting || !magForm.magnet_uri}>
+                  {detecting ? "Detecting..." : "Detect from Magnet"}
+                </button>
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <input placeholder="Title (auto-suggested from dn)" value={magForm.title} onChange={(e) => setMagForm({ ...magForm, title: e.target.value })} required />
                 <div className="flex gap-2">
@@ -350,7 +425,7 @@ export default function Dashboard() {
               <textarea placeholder="Description / synopsis" value={magForm.description} onChange={(e) => setMagForm({ ...magForm, description: e.target.value })} rows={3} />
               <textarea placeholder="Notes" value={magForm.notes} onChange={(e) => setMagForm({ ...magForm, notes: e.target.value })} rows={2} />
               <div className="text-xs text-slate-400">Parsed hash: <span className="font-mono text-slate-200">{magForm.info_hash || "(none)"}</span>{selectedCategoryName ? ` · Category: ${selectedCategoryName}` : ""}</div>
-              <div className="text-xs text-slate-500">Auto-detect: magnet dn/hash/quality/category. Use "Auto-fill" to pull poster/logo/background/cast/genres/runtime/rating from Cinemeta by IMDb ID.</div>
+              <div className="text-xs text-slate-500">Pasting a magnet auto-detects IMDb ID, title, year, quality, and full cinema metadata via Cinemeta, then auto-creates/selects a genre category (requires Admin Secret + checkbox).</div>
               <div className="flex gap-2">
                 <button disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white" type="submit">{magForm.id ? "Update Magnet" : "Save Magnet"}</button>
                 {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm(emptyMagnet)}>Cancel</button>}

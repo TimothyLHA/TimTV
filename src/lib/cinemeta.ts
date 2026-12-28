@@ -37,6 +37,26 @@ export async function fetchCinemetaMeta(type: MediaType, imdbId: string, timeout
   }
 }
 
+export async function searchCinemeta(type: MediaType, query: string, timeoutMs = 6000): Promise<CinemetaMeta[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(
+      `https://v3-cinemeta.strem.fun/catalog/${type}/top/search=${encodeURIComponent(q)}.json`,
+      { signal: controller.signal, headers: { accept: "application/json" }, cache: "no-store" }
+    );
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null) as { metas?: CinemetaMeta[] } | null;
+    return data?.metas || [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function pickTrailerYtId(meta: CinemetaMeta | null | undefined): string | null {
   const trailers = meta?.trailers || [];
   for (const t of trailers) {
