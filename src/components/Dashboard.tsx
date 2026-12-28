@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Category, SavedMagnet } from "@/lib/types";
 import { parseMagnet } from "@/lib/magnet";
 import { detectMediaType, detectQualityTag, slugify } from "@/lib/detect";
+import { CANONICAL_GENRES, collectGenres, normalizeGenreList, primaryGenre, genreRank, type GenreSortMode } from "@/lib/genre";
 import CinemaDetailModal from "@/components/CinemaDetailModal";
 
 type MagnetForm = {
@@ -88,6 +89,8 @@ export default function Dashboard() {
   const [preview, setPreview] = useState<PreviewMeta | null>(null);
   const [autoCreateCategory, setAutoCreateCategory] = useState(true);
   const [detecting, setDetecting] = useState(false);
+  const [genreFilter, setGenreFilter] = useState("");
+  const [sortMode, setSortMode] = useState<GenreSortMode>("recent");
   const detectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const categoriesRef = useRef<Category[]>([]);
   const adminSecretRef = useRef("");
@@ -115,6 +118,40 @@ export default function Dashboard() {
   const stremioUrl = manifestUrl.startsWith("http") ? manifestUrl.replace(/^https?:/, "stremio:") : manifestUrl;
   const selectedCategoryName = useMemo(() => categories.find((c) => c.id === magForm.category_id)?.name || "", [categories, magForm.category_id]);
   const selectedCategoryType = useMemo(() => categories.find((c) => c.id === magForm.category_id)?.media_type || "movie", [categories, magForm.category_id]);
+
+  const genreCounts = useMemo(() => collectGenres(magnets, (m) => m.genres), [magnets]);
+  const genreOptions = useMemo(() => {
+    const seen = new Set(genreCounts.map((g) => g.genre.toLowerCase()));
+    return [...CANONICAL_GENRES.filter((g) => !seen.has(g.toLowerCase())), ...genreCounts.map((g) => g.genre)].sort((a, b) => genreRank(a) - genreRank(b) || a.localeCompare(b));
+  }, [genreCounts]);
+
+  const visibleMagnets = useMemo(() => {
+    const filtered = genreFilter
+      ? magnets.filter((m) => normalizeGenreList(m.genres).some((g) => g.toLowerCase() === genreFilter.toLowerCase()))
+      : magnets;
+    const sorted = [...filtered];
+    const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    switch (sortMode) {
+      case "genre":
+        sorted.sort((a, b) => genreRank(primaryGenre(a.genres)) - genreRank(primaryGenre(b.genres)) || a.title.localeCompare(b.title));
+        break;
+      case "genre-alpha":
+        sorted.sort((a, b) => primaryGenre(a.genres).localeCompare(primaryGenre(b.genres)) || a.title.localeCompare(b.title));
+        break;
+      case "title":
+        sorted.sort((a, b) => a.title.localeCompare(b.title));
+        break;
+      case "year":
+        sorted.sort((a, b) => num(b.release_year) - num(a.release_year));
+        break;
+      case "rating":
+        sorted.sort((a, b) => num(b.imdb_rating) - num(a.imdb_rating));
+        break;
+      default:
+        sorted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    }
+    return sorted;
+  }, [magnets, genreFilter, sortMode]);
 
   function onMagnetUriChange(value: string) {
     const parsed = parseMagnet(value);
@@ -437,33 +474,80 @@ export default function Dashboard() {
         <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <h2 className="text-lg font-semibold">Saved Magnets</h2>
-            <div className="flex items-center gap-2">
-              <label className="text-sm text-slate-400">Filter</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-sm text-slate-400">Category</label>
               <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
                 <option value="">All categories</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
+              <label className="text-sm text-slate-400">Genre</label>
+              <select value={genreFilter} onChange={(e) => setGenreFilter(e.target.value)}>
+                <option value="">All genres</option>
+                {genreOptions.map((g) => {
+                  const count = genreCounts.find((c) => c.genre.toLowerCase() === g.toLowerCase())?.count;
+                  return <option key={g} value={g}>{g}{count ? ` (${count})` : ""}</option>;
+                })}
+              </select>
+              <label className="text-sm text-slate-400">Sort</label>
+              <select value={sortMode} onChange={(e) => setSortMode(e.target.value as GenreSortMode)}>
+                <option value="recent">Recently added</option>
+                <option value="genre">Genre (canonical order)</option>
+                <option value="genre-alpha">Genre (A-Z)</option>
+                <option value="title">Title (A-Z)</option>
+                <option value="year">Release year</option>
+                <option value="rating">IMDb rating</option>
+              </select>
             </div>
           </div>
+          {genreCounts.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setGenreFilter("")}
+                className={`rounded-full border px-3 py-1 text-xs ${genreFilter === "" ? "border-cyan-400 bg-cyan-900/40 text-cyan-200" : "border-slate-700 bg-slate-800/60 text-slate-300 hover:border-slate-500"}`}
+              >
+                All ({magnets.length})
+              </button>
+              {genreCounts.map(({ genre, count }) => (
+                <button
+                  key={genre}
+                  type="button"
+                  onClick={() => setGenreFilter(genreFilter.toLowerCase() === genre.toLowerCase() ? "" : genre)}
+                  className={`rounded-full border px-3 py-1 text-xs ${genreFilter.toLowerCase() === genre.toLowerCase() ? "border-cyan-400 bg-cyan-900/40 text-cyan-200" : "border-slate-700 bg-slate-800/60 text-slate-300 hover:border-slate-500"}`}
+                >
+                  {genre} ({count})
+                </button>
+              ))}
+            </div>
+          )}
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead className="text-left text-slate-400">
                 <tr className="border-b border-slate-800">
                   <th className="py-2 pr-3">Title</th>
                   <th className="py-2 pr-3">Category</th>
+                  <th className="py-2 pr-3">Genres (movie type)</th>
                   <th className="py-2 pr-3">IMDB</th>
                   <th className="py-2 pr-3">Hash / File</th>
                   <th className="py-2 pr-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {magnets.map((m) => (
+                {visibleMagnets.map((m) => (
                   <tr key={m.id} className="border-b border-slate-900 align-top">
                     <td className="py-2 pr-3">
                       <div className="font-medium">{m.title}</div>
-                      <div className="text-xs text-slate-500">{m.quality_tag || ""}</div>
+                      <div className="text-xs text-slate-500">{[m.quality_tag, m.release_year, m.imdb_rating ? `IMDb ${m.imdb_rating}` : ""].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td className="py-2 pr-3 text-slate-300">{m.categories?.name || "-"}</td>
+                    <td className="py-2 pr-3">
+                      <div className="flex flex-wrap gap-1">
+                        {normalizeGenreList(m.genres).map((g) => (
+                          <button key={g} type="button" onClick={() => setGenreFilter(g)} className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300 hover:bg-cyan-900/50 hover:text-cyan-200">{g}</button>
+                        ))}
+                        {!normalizeGenreList(m.genres).length && <span className="text-xs text-slate-500">-</span>}
+                      </div>
+                    </td>
                     <td className="py-2 pr-3 font-mono text-xs text-slate-300">{m.imdb_id || "-"}</td>
                     <td className="py-2 pr-3 font-mono text-xs text-slate-400">
                       <div>{m.info_hash}</div>
@@ -478,8 +562,8 @@ export default function Dashboard() {
                     </td>
                   </tr>
                 ))}
-                {magnets.length === 0 && (
-                  <tr><td colSpan={5} className="py-6 text-center text-slate-500">No saved magnets.</td></tr>
+                {visibleMagnets.length === 0 && (
+                  <tr><td colSpan={6} className="py-6 text-center text-slate-500">No saved magnets.</td></tr>
                 )}
               </tbody>
             </table>
