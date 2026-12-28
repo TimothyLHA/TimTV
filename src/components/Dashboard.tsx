@@ -1,0 +1,284 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import type { Category, SavedMagnet } from "@/lib/types";
+import { parseMagnet } from "@/lib/magnet";
+
+type MagnetForm = {
+  id?: string;
+  category_id: string;
+  title: string;
+  imdb_id: string;
+  poster_url: string;
+  magnet_uri: string;
+  info_hash: string;
+  file_idx: string;
+  quality_tag: string;
+  notes: string;
+};
+
+const emptyMagnet: MagnetForm = { category_id: "", title: "", imdb_id: "", poster_url: "", magnet_uri: "", info_hash: "", file_idx: "", quality_tag: "", notes: "" };
+
+async function api<T>(path: string, opts: RequestInit = {}, adminSecret?: string): Promise<T> {
+  const headers = new Headers(opts.headers || {});
+  if (!headers.has("Content-Type") && opts.body) headers.set("Content-Type", "application/json");
+  if (adminSecret) headers.set("x-admin-secret", adminSecret);
+  const res = await fetch(path, { ...opts, headers, cache: "no-store" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as any).error || `Request failed (${res.status})`);
+  return data as T;
+}
+
+export default function Dashboard() {
+  const [adminSecret, setAdminSecret] = useState("");
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [magnets, setMagnets] = useState<SavedMagnet[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [origin, setOrigin] = useState("");
+
+  const [catForm, setCatForm] = useState({ id: "", slug: "", name: "", media_type: "movie", sort_order: "0" });
+  const [magForm, setMagForm] = useState<MagnetForm>(emptyMagnet);
+  const [filterCategory, setFilterCategory] = useState("");
+
+  useEffect(() => { setOrigin(window.location.origin); const s = localStorage.getItem("timtv_admin_secret"); if (s) setAdminSecret(s); }, []);
+  useEffect(() => { if (adminSecret) localStorage.setItem("timtv_admin_secret", adminSecret); }, [adminSecret]);
+
+  async function refresh() {
+    const [c, m] = await Promise.all([
+      api<{ categories: Category[] }>("/api/categories"),
+      api<{ magnets: SavedMagnet[] }>(`/api/magnets${filterCategory ? `?category_id=${encodeURIComponent(filterCategory)}` : ""}`)
+    ]);
+    setCategories(c.categories);
+    setMagnets(m.magnets);
+  }
+
+  useEffect(() => { refresh().catch((e) => setErr(e.message)); }, [filterCategory]);
+
+  const manifestUrl = origin ? `${origin}/manifest.json` : "/manifest.json";
+  const stremioUrl = manifestUrl.startsWith("http") ? manifestUrl.replace(/^https?:/, "stremio:") : manifestUrl;
+  const selectedCategoryName = useMemo(() => categories.find((c) => c.id === magForm.category_id)?.name || "", [categories, magForm.category_id]);
+
+  function onMagnetUriChange(value: string) {
+    const parsed = parseMagnet(value);
+    setMagForm((prev) => ({
+      ...prev,
+      magnet_uri: value,
+      info_hash: parsed.infoHash || prev.info_hash,
+      title: prev.title || parsed.displayName || ""
+    }));
+  }
+
+  async function copy(text: string, label: string) {
+    await navigator.clipboard.writeText(text);
+    setMsg(`${label} copied`);
+    setTimeout(() => setMsg(null), 1500);
+  }
+
+  async function saveCategory(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try {
+      const payload = { ...catForm, sort_order: Number(catForm.sort_order || 0), media_type: catForm.media_type as "movie" | "series" };
+      if (catForm.id) await api("/api/categories", { method: "PUT", body: JSON.stringify(payload) }, adminSecret);
+      else await api("/api/categories", { method: "POST", body: JSON.stringify({ slug: payload.slug, name: payload.name, media_type: payload.media_type, sort_order: payload.sort_order }) }, adminSecret);
+      setCatForm({ id: "", slug: "", name: "", media_type: "movie", sort_order: "0" });
+      await refresh();
+      setMsg("Category saved");
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function deleteCategory(id: string) {
+    if (!confirm("Delete this category?")) return;
+    setBusy(true); setErr(null);
+    try { await api(`/api/categories?id=${encodeURIComponent(id)}`, { method: "DELETE" }, adminSecret); await refresh(); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function saveMagnet(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try {
+      const payload = { ...magForm, file_idx: magForm.file_idx === "" ? null : Number(magForm.file_idx) };
+      if (magForm.id) await api("/api/magnets", { method: "PUT", body: JSON.stringify(payload) }, adminSecret);
+      else await api("/api/magnets", { method: "POST", body: JSON.stringify(payload) }, adminSecret);
+      setMagForm(emptyMagnet);
+      await refresh();
+      setMsg("Magnet saved");
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  async function deleteMagnet(id: string) {
+    if (!confirm("Delete this magnet?")) return;
+    setBusy(true); setErr(null);
+    try { await api(`/api/magnets?id=${encodeURIComponent(id)}`, { method: "DELETE" }, adminSecret); await refresh(); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="mx-auto max-w-7xl px-4 py-8 space-y-6">
+        <header className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.25em] text-cyan-400">TimTV</p>
+            <h1 className="mt-1 text-3xl font-semibold">Stremio Magnet Vault</h1>
+            <p className="mt-2 text-sm text-slate-400">Manage categories and magnet links. Stremio catalog/meta/stream endpoints read from Supabase.</p>
+          </div>
+          <div className="w-full max-w-md space-y-2">
+            <label className="block text-xs text-slate-400">Admin Secret (for write actions)</label>
+            <input type="password" value={adminSecret} onChange={(e) => setAdminSecret(e.target.value)} placeholder="ADMIN_SECRET" className="w-full" />
+          </div>
+        </header>
+
+        <section className="grid gap-4 md:grid-cols-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-medium">Manifest URL</h2>
+                <p className="text-xs text-slate-400">Install this in Stremio</p>
+              </div>
+              <button className="bg-cyan-600 hover:bg-cyan-500 text-white" onClick={() => copy(manifestUrl, "Manifest URL")}>Copy</button>
+            </div>
+            <p className="mt-3 break-all rounded bg-slate-950/70 p-3 text-xs text-slate-300">{manifestUrl}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-medium">Stremio Install URL</h2>
+                <p className="text-xs text-slate-400">Opens Stremio install prompt</p>
+              </div>
+              <button className="bg-indigo-600 hover:bg-indigo-500 text-white" onClick={() => copy(stremioUrl, "Stremio URL")}>Copy</button>
+            </div>
+            <p className="mt-3 break-all rounded bg-slate-950/70 p-3 text-xs text-slate-300">{stremioUrl}</p>
+          </div>
+        </section>
+
+        {(msg || err) && (
+          <div className={`rounded-lg border px-4 py-3 text-sm ${err ? "border-red-800 bg-red-950/40 text-red-200" : "border-emerald-800 bg-emerald-950/30 text-emerald-200"}`}>
+            {err || msg}
+          </div>
+        )}
+
+        <section className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <h2 className="text-lg font-semibold">Categories</h2>
+            <form onSubmit={saveCategory} className="mt-4 grid gap-3 sm:grid-cols-2">
+              <input placeholder="Name" value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} />
+              <input placeholder="Slug (e.g. 4k-dolby-vision)" value={catForm.slug} onChange={(e) => setCatForm({ ...catForm, slug: e.target.value })} />
+              <select value={catForm.media_type} onChange={(e) => setCatForm({ ...catForm, media_type: e.target.value })}>
+                <option value="movie">movie</option>
+                <option value="series">series</option>
+              </select>
+              <input placeholder="Sort order" type="number" value={catForm.sort_order} onChange={(e) => setCatForm({ ...catForm, sort_order: e.target.value })} />
+              <div className="sm:col-span-2 flex gap-2">
+                <button disabled={busy} className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white" type="submit">{catForm.id ? "Update Category" : "Add Category"}</button>
+                {catForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => setCatForm({ id: "", slug: "", name: "", media_type: "movie", sort_order: "0" })}>Cancel</button>}
+              </div>
+            </form>
+            <div className="mt-4 space-y-2">
+              {categories.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2">
+                  <div>
+                    <div className="font-medium text-sm">{c.name} <span className="text-slate-500">({c.media_type})</span></div>
+                    <div className="text-xs text-slate-400">{c.slug} · order {c.sort_order}</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button className="bg-slate-700 hover:bg-slate-600" onClick={() => setCatForm({ id: c.id, slug: c.slug, name: c.name, media_type: c.media_type, sort_order: String(c.sort_order) })}>Edit</button>
+                    <button className="bg-rose-700 hover:bg-rose-600" onClick={() => deleteCategory(c.id)}>Delete</button>
+                  </div>
+                </div>
+              ))}
+              {categories.length === 0 && <p className="text-sm text-slate-500">No categories yet. Add one or run the SQL seed.</p>}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <h2 className="text-lg font-semibold">Add / Edit Magnet</h2>
+            <form onSubmit={saveMagnet} className="mt-4 grid gap-3">
+              <select value={magForm.category_id} onChange={(e) => setMagForm({ ...magForm, category_id: e.target.value })} required>
+                <option value="">Select category</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.media_type})</option>)}
+              </select>
+              <textarea placeholder="magnet:?xt=urn:btih:..." value={magForm.magnet_uri} onChange={(e) => onMagnetUriChange(e.target.value)} rows={3} required />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input placeholder="Title (auto-suggested from dn)" value={magForm.title} onChange={(e) => setMagForm({ ...magForm, title: e.target.value })} required />
+                <input placeholder="IMDB ID (tt...)" value={magForm.imdb_id} onChange={(e) => setMagForm({ ...magForm, imdb_id: e.target.value })} />
+                <input placeholder="Info hash (auto-parsed)" value={magForm.info_hash} onChange={(e) => setMagForm({ ...magForm, info_hash: e.target.value.toLowerCase() })} />
+                <input placeholder="File index (optional)" value={magForm.file_idx} onChange={(e) => setMagForm({ ...magForm, file_idx: e.target.value })} />
+                <input placeholder="Quality tag (4K DV, 1080p...)" value={magForm.quality_tag} onChange={(e) => setMagForm({ ...magForm, quality_tag: e.target.value })} />
+                <input placeholder="Poster URL" value={magForm.poster_url} onChange={(e) => setMagForm({ ...magForm, poster_url: e.target.value })} />
+              </div>
+              <textarea placeholder="Notes" value={magForm.notes} onChange={(e) => setMagForm({ ...magForm, notes: e.target.value })} rows={2} />
+              <div className="text-xs text-slate-400">Parsed hash: <span className="font-mono text-slate-200">{magForm.info_hash || "(none)"}</span>{selectedCategoryName ? ` · Category: ${selectedCategoryName}` : ""}</div>
+              <div className="flex gap-2">
+                <button disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white" type="submit">{magForm.id ? "Update Magnet" : "Save Magnet"}</button>
+                {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm(emptyMagnet)}>Cancel</button>}
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <h2 className="text-lg font-semibold">Saved Magnets</h2>
+            <div className="flex items-center gap-2">
+              <label className="text-sm text-slate-400">Filter</label>
+              <select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}>
+                <option value="">All categories</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead className="text-left text-slate-400">
+                <tr className="border-b border-slate-800">
+                  <th className="py-2 pr-3">Title</th>
+                  <th className="py-2 pr-3">Category</th>
+                  <th className="py-2 pr-3">IMDB</th>
+                  <th className="py-2 pr-3">Hash / File</th>
+                  <th className="py-2 pr-3">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {magnets.map((m) => (
+                  <tr key={m.id} className="border-b border-slate-900 align-top">
+                    <td className="py-2 pr-3">
+                      <div className="font-medium">{m.title}</div>
+                      <div className="text-xs text-slate-500">{m.quality_tag || ""}</div>
+                    </td>
+                    <td className="py-2 pr-3 text-slate-300">{m.categories?.name || "-"}</td>
+                    <td className="py-2 pr-3 font-mono text-xs text-slate-300">{m.imdb_id || "-"}</td>
+                    <td className="py-2 pr-3 font-mono text-xs text-slate-400">
+                      <div>{m.info_hash}</div>
+                      <div className="text-slate-500">fileIdx: {m.file_idx ?? "-"}</div>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <div className="flex flex-wrap gap-2">
+                        <button className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm({
+                          id: m.id,
+                          category_id: m.category_id,
+                          title: m.title,
+                          imdb_id: m.imdb_id || "",
+                          poster_url: m.poster_url || "",
+                          magnet_uri: m.magnet_uri,
+                          info_hash: m.info_hash,
+                          file_idx: m.file_idx?.toString() ?? "",
+                          quality_tag: m.quality_tag || "",
+                          notes: m.notes || ""
+                        })}>Edit</button>
+                        <button className="bg-rose-700 hover:bg-rose-600" onClick={() => deleteMagnet(m.id)}>Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {magnets.length === 0 && (
+                  <tr><td colSpan={5} className="py-6 text-center text-slate-500">No saved magnets.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

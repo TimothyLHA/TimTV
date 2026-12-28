@@ -1,0 +1,38 @@
+-- TimTV Stremio Add-on + Magnet Vault schema
+create extension if not exists pgcrypto;
+
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique,
+  name text not null,
+  media_type text not null check (media_type in ('movie', 'series')),
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.saved_magnets (
+  id uuid primary key default gen_random_uuid(),
+  category_id uuid not null references public.categories(id) on delete cascade,
+  title text not null,
+  imdb_id text,
+  poster_url text,
+  magnet_uri text not null,
+  info_hash text not null,
+  file_idx integer,
+  quality_tag text,
+  notes text,
+  created_at timestamptz not null default now(),
+  constraint saved_magnets_info_hash_format check (info_hash ~ '^[a-f0-9]{40}$')
+);
+
+create index if not exists idx_saved_magnets_category_id on public.saved_magnets(category_id);
+create index if not exists idx_saved_magnets_imdb_id on public.saved_magnets(imdb_id);
+create index if not exists idx_saved_magnets_info_hash on public.saved_magnets(info_hash);
+
+insert into public.categories (slug, name, media_type, sort_order)
+values
+  ('4k-dolby-vision', '4K Dolby Vision', 'movie', 10),
+  ('imax-favorites', 'IMAX Favorites', 'movie', 20),
+  ('watch-later', 'Watch Later', 'movie', 30),
+  ('series-vault', 'Series Vault', 'series', 40)
+on conflict (slug) do nothing;

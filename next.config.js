@@ -1,0 +1,13 @@
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  async rewrites() {
+    return [
+      { source: "/manifest.json", destination: "/api/manifest.json" },
+      { source: "/catalog/:type/:id.json", destination: "/api/catalog/:type/:id" },
+      { source: "/meta/:type/:id.json", destination: "/api/meta/:type/:id" },
+      { source: "/stream/:type/:id.json", destination: "/api/stream/:type/:id" }
+    ];
+  }
+};
+
+module.exports = nextConfig;

@@ -1,0 +1,36 @@
+import { getPublicSupabase } from "@/lib/supabase";
+import { jsonWithCors, optionsWithCors } from "@/lib/cors";
+import type { Category, StremioManifest } from "@/lib/types";
+
+export async function GET() {
+  try {
+    const supabase = getPublicSupabase();
+    const { data, error } = await supabase
+      .from("categories")
+      .select("slug,name,media_type,sort_order")
+      .order("sort_order", { ascending: true })
+      .order("name", { ascending: true });
+    if (error) throw error;
+
+    const categories = (data || []) as Pick<Category, "slug" | "name" | "media_type" | "sort_order">[];
+    const manifest: StremioManifest = {
+      id: "com.timothylha.timtv",
+      version: "1.0.0",
+      name: "TimTV Vault",
+      description: "Personal Stremio add-on backed by a Supabase magnet vault.",
+      resources: ["catalog", "meta", "stream"],
+      types: ["movie", "series"],
+      catalogs: categories.map((c) => ({ type: c.media_type, id: c.slug, name: c.name })),
+      idPrefixes: ["tt", "timtv:"],
+      behaviorHints: { configurable: false, configurationRequired: false }
+    };
+    return jsonWithCors(manifest);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Failed to build manifest";
+    return jsonWithCors({ error: message }, { status: 500 });
+  }
+}
+
+export async function OPTIONS() {
+  return optionsWithCors();
+}
