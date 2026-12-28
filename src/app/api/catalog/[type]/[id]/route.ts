@@ -39,9 +39,16 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
           ? [...filtered].sort((a, b) => Number(b.release_year || 0) - Number(a.release_year || 0))
           : filtered;
 
-    const metas = sorted.map((m) => {
+    // Items are keyed by native IMDb IDs (tt...) and deduplicated per title so
+    // multiple magnets for the same movie/series collapse into one catalog entry.
+    const seen = new Set<string>();
+    const metas: Record<string, unknown>[] = [];
+    for (const m of sorted) {
+      const imdbId = (m.imdb_id || "").trim();
+      if (!/^tt\d+$/.test(imdbId) || seen.has(imdbId)) continue;
+      seen.add(imdbId);
       const meta: Record<string, unknown> = {
-        id: m.imdb_id || `timtv:${m.id}`,
+        id: imdbId,
         type,
         name: m.title,
         poster: m.poster_url || undefined
@@ -49,8 +56,8 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
       if (m.genres && m.genres.length) meta.genres = m.genres;
       if (m.release_year) meta.releaseInfo = m.release_year;
       if (m.imdb_rating) meta.imdbRating = m.imdb_rating;
-      return meta;
-    });
+      metas.push(meta);
+    }
     return jsonWithCors({ metas });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Failed to load catalog";

@@ -6,9 +6,10 @@ import { searchCinemetaBestMatch } from "@/lib/lookup";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 
 function parseId(id: string): { imdbId: string | null; uuid: string | null } {
-  if (id.startsWith("tt")) return { imdbId: id, uuid: null };
+  const imdbMatch = id.match(/^(tt\d+)/i);
+  if (imdbMatch) return { imdbId: imdbMatch[1], uuid: null };
   if (id.startsWith("timtv:")) return { imdbId: null, uuid: id.slice("timtv:".length) };
-  return { imdbId: id, uuid: null };
+  return { imdbId: null, uuid: null };
 }
 
 export async function GET(_req: NextRequest, { params }: { params: { type: string; id: string } }) {

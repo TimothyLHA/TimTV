@@ -17,20 +17,35 @@ export interface CinemetaMeta {
   trailers?: { source?: string; type?: string }[];
 }
 
+export function normalizeSearchQuery(query: string): string {
+  return query
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\b(?:19\d{2}|20\d{2})\b/g, " ")
+    .replace(/[._]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export async function fetchCinemetaMeta(type: MediaType, imdbId: string, timeoutMs = 6000): Promise<CinemetaMeta | null> {
   if (!/^tt\d+$/.test(imdbId)) return null;
+  const url = `https://v3-cinemeta.strem.fun/meta/${type}/${encodeURIComponent(imdbId)}.json`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`https://v3-cinemeta.strem.fun/meta/${type}/${encodeURIComponent(imdbId)}.json`, {
+    const res = await fetch(url, {
       signal: controller.signal,
       headers: { "accept": "application/json" },
       cache: "no-store"
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[Cinemeta] meta non-200 (${res.status}) for ${type}/${imdbId}: ${url}`);
+      return null;
+    }
     const data = await res.json().catch(() => null) as { meta?: CinemetaMeta } | null;
     return data?.meta || null;
-  } catch {
+  } catch (e) {
+    console.warn(`[Cinemeta] meta request failed for ${type}/${imdbId}:`, e instanceof Error ? e.message : e);
     return null;
   } finally {
     clearTimeout(timer);
@@ -38,19 +53,25 @@ export async function fetchCinemetaMeta(type: MediaType, imdbId: string, timeout
 }
 
 export async function searchCinemeta(type: MediaType, query: string, timeoutMs = 6000): Promise<CinemetaMeta[]> {
-  const q = query.trim();
+  const q = normalizeSearchQuery(query);
   if (!q) return [];
+  const url = `https://v3-cinemeta.strem.fun/catalog/${type}/top/search=${encodeURIComponent(q)}.json`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(
-      `https://v3-cinemeta.strem.fun/catalog/${type}/top/search=${encodeURIComponent(q)}.json`,
-      { signal: controller.signal, headers: { accept: "application/json" }, cache: "no-store" }
-    );
-    if (!res.ok) return [];
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { "accept": "application/json" },
+      cache: "no-store"
+    });
+    if (!res.ok) {
+      console.warn(`[Cinemeta] search non-200 (${res.status}) for ${type} query "${q}": ${url}`);
+      return [];
+    }
     const data = await res.json().catch(() => null) as { metas?: CinemetaMeta[] } | null;
     return data?.metas || [];
-  } catch {
+  } catch (e) {
+    console.warn(`[Cinemeta] search request failed for ${type} query "${q}":`, e instanceof Error ? e.message : e);
     return [];
   } finally {
     clearTimeout(timer);

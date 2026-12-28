@@ -93,6 +93,9 @@ export default function Dashboard() {
   const [genreFilter, setGenreFilter] = useState("");
   const [sortMode, setSortMode] = useState<GenreSortMode>("recent");
   const [candidates, setCandidates] = useState<LookupCandidate[]>([]);
+  const [noMatches, setNoMatches] = useState(false);
+  const [retryType, setRetryType] = useState<"movie" | "series">("movie");
+  const [directImdbId, setDirectImdbId] = useState("");
   const detectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const categoriesRef = useRef<Category[]>([]);
   const adminSecretRef = useRef("");
@@ -175,6 +178,9 @@ export default function Dashboard() {
     titleManualRef.current = false;
     lookupSeq.current++;
     setCandidates([]);
+    setNoMatches(false);
+    setRetryType(mediaType);
+    setDirectImdbId("");
     setMagForm((prev) => {
       const currentCategory = categories.find((c) => c.id === prev.category_id);
       const categoryStillValid = currentCategory ? compatibleCategories.some((c) => c.id === currentCategory.id) : false;
@@ -235,6 +241,10 @@ export default function Dashboard() {
       category_id: prev.category_id && cats.some((c) => c.id === prev.category_id && c.media_type === type) ? prev.category_id : categoryId
     }));
     autoTitleRef.current = meta.title || autoTitleRef.current;
+    if (meta.imdb_id) {
+      setDirectImdbId(meta.imdb_id);
+      setNoMatches(false);
+    }
     if (!silent) setMsg(`Metadata loaded: "${meta.title}"${categoryName ? ` · Category: ${categoryName}` : ""}`);
   }
 
@@ -254,7 +264,10 @@ export default function Dashboard() {
       if (!res.ok) throw new Error((json as any)?.error || `Metadata lookup failed (${res.status})`);
       if (seq !== lookupSeq.current) return;
       const type: "movie" | "series" = json.media_type === "series" ? "series" : "movie";
-      setCandidates(Array.isArray(json.candidates) ? json.candidates : []);
+      const nextCandidates = Array.isArray(json.candidates) ? json.candidates : [];
+      setCandidates(nextCandidates);
+      setRetryType(type);
+      setNoMatches(Boolean(json.retry) || nextCandidates.length === 0);
       await applyLookupMetadata(json.metadata, type, json.suggested_category || null, silent);
     } catch (e: any) {
       if (seq === lookupSeq.current && !silent) setErr(e.message || "Metadata lookup failed");
@@ -279,9 +292,75 @@ export default function Dashboard() {
       const type: "movie" | "series" = candidate.media_type === "series" ? "series" : "movie";
       const primaryGenre = Array.isArray(json.metadata?.genres) ? json.metadata.genres[0] : null;
       const suggested = primaryGenre ? { name: primaryGenre, slug: slugify(primaryGenre), media_type: type } : null;
+      setNoMatches(false);
+      setRetryType(type);
       await applyLookupMetadata(json.metadata, type, suggested, false);
     } catch (e: any) {
       if (seq === lookupSeq.current) setErr(e.message || "Match lookup failed");
+    } finally {
+      if (seq === lookupSeq.current) setDetecting(false);
+    }
+  }
+
+  async function retryLookup(type: "movie" | "series") {
+    const magnetUri = magForm.magnet_uri.trim();
+    if (!magnetUri) { setErr("Paste a valid magnet link first"); return; }
+    const seq = ++lookupSeq.current;
+    setRetryType(type);
+    setDetecting(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/lookup-magnet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ magnet_uri: magnetUri, media_type: type })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((json as any)?.error || `Metadata lookup failed (${res.status})`);
+      if (seq !== lookupSeq.current) return;
+      const foundType: "movie" | "series" = json.media_type === "series" ? "series" : type;
+      const nextCandidates = Array.isArray(json.candidates) ? json.candidates : [];
+      setCandidates(nextCandidates);
+      setRetryType(foundType);
+      setNoMatches(Boolean(json.retry) || nextCandidates.length === 0);
+      if (json.metadata) {
+        await applyLookupMetadata(json.metadata, foundType, json.suggested_category || null, false);
+      }
+    } catch (e: any) {
+      if (seq === lookupSeq.current) setErr(e.message || "Metadata lookup failed");
+    } finally {
+      if (seq === lookupSeq.current) setDetecting(false);
+    }
+  }
+
+  async function lookupImdbId(rawId: string) {
+    const imdb = rawId.trim().match(/tt\d+/i)?.[0]?.toLowerCase() || "";
+    if (!imdb) { setErr("Enter a valid IMDb ID (tt...)"); return; }
+    const seq = ++lookupSeq.current;
+    setDetecting(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/lookup-magnet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imdb_id: imdb, media_type: retryType })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((json as any)?.error || `IMDb lookup failed (${res.status})`);
+      if (seq !== lookupSeq.current) return;
+      const meta: NormalizedMetadata = json.metadata;
+      if (!meta) throw new Error("No Cinemeta metadata found for this IMDb ID");
+      const foundType: "movie" | "series" = json.media_type === "series" ? "series" : "movie";
+      const primaryGenre = meta.genres?.[0] || null;
+      const suggested = primaryGenre ? { name: primaryGenre, slug: slugify(primaryGenre), media_type: foundType } : null;
+      setMagForm((prev) => ({ ...prev, imdb_id: meta.imdb_id || imdb }));
+      setRetryType(foundType);
+      setCandidates([]);
+      setNoMatches(false);
+      await applyLookupMetadata(meta, foundType, suggested, false);
+      setMsg(`Metadata loaded for ${meta.imdb_id || imdb}`);
+    } catch (e: any) {
+      if (seq === lookupSeq.current) setErr(e.message || "IMDb lookup failed");
     } finally {
       if (seq === lookupSeq.current) setDetecting(false);
     }
@@ -294,34 +373,30 @@ export default function Dashboard() {
   }
 
   async function autoFillFromCinemeta() {
-    const imdb = magForm.imdb_id.trim();
-    if (!/^tt\d+$/.test(imdb)) { setErr("Enter a valid IMDb ID (tt...) first"); return; }
+    const extracted = magForm.imdb_id.trim().match(/tt\d+/);
+    const imdb = extracted?.[0] || "";
+    if (!imdb) { setErr("Enter a valid IMDb ID (tt...) first"); return; }
     setBusy(true); setErr(null);
     try {
       const type = selectedCategoryType;
-      const res = await fetch(`/api/cinemeta/${type}/${encodeURIComponent(imdb)}`, { cache: "no-store" });
+      const res = await fetch("/api/lookup-magnet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imdb_id: imdb, media_type: type })
+      });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((json as any)?.error || `Cinemeta lookup failed (${res.status})`);
-      const meta = (json as any)?.meta;
+      const meta: NormalizedMetadata = json.metadata;
       if (!meta) throw new Error("No Cinemeta metadata found");
-      const directors = Array.isArray(meta.director) ? meta.director : (meta.director ? [meta.director] : []);
-      const trailer = meta.trailer_yt_id || (meta.trailers || []).find((t: any) => t?.source)?.source || "";
-      setMagForm((prev) => ({
-        ...prev,
-        title: prev.title || meta.name || "",
-        poster_url: prev.poster_url || meta.poster || "",
-        background_url: prev.background_url || meta.background || meta.poster || "",
-        logo_url: prev.logo_url || meta.logo || "",
-        release_year: prev.release_year || (meta.releaseInfo ? String(meta.releaseInfo).slice(0, 4) : ""),
-        runtime: prev.runtime || meta.runtime || "",
-        imdb_rating: prev.imdb_rating || meta.imdbRating || "",
-        description: prev.description || meta.description || "",
-        genres: prev.genres || (Array.isArray(meta.genres) ? meta.genres.join(", ") : ""),
-        cast_members: prev.cast_members || (Array.isArray(meta.cast) ? meta.cast.slice(0, 12).join(", ") : ""),
-        directors: prev.directors || directors.join(", "),
-        trailer_yt_id: prev.trailer_yt_id || trailer,
-      }));
-      setMsg("Cinemeta metadata auto-filled");
+      const primaryGenre = meta.genres[0] || null;
+      const suggested = primaryGenre ? { name: primaryGenre, slug: slugify(primaryGenre), media_type: type } : null;
+      setMagForm((prev) => ({ ...prev, imdb_id: imdb }));
+      titleManualRef.current = true;
+      setNoMatches(false);
+      setRetryType(type);
+      setDirectImdbId(imdb);
+      await applyLookupMetadata(meta, type, suggested, false);
+      setMsg(`Cinemeta metadata loaded for ${imdb}`);
     } catch (e: any) { setErr(e.message || "Failed to fetch Cinemeta metadata"); } finally { setBusy(false); }
   }
 
@@ -363,6 +438,9 @@ export default function Dashboard() {
       if (magForm.id) await api("/api/magnets", { method: "PUT", body: JSON.stringify(payload) }, adminSecret);
       else await api("/api/magnets", { method: "POST", body: JSON.stringify(payload) }, adminSecret);
       setMagForm(emptyMagnet);
+      setCandidates([]);
+      setNoMatches(false);
+      setDirectImdbId("");
       await refresh();
       setMsg("Magnet saved");
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
@@ -380,6 +458,9 @@ export default function Dashboard() {
     autoTitleRef.current = "";
     lookupSeq.current++;
     setCandidates([]);
+    setNoMatches(false);
+    setRetryType(m.categories?.media_type || "movie");
+    setDirectImdbId(m.imdb_id || "");
     setMagForm({
       id: m.id, category_id: m.category_id, title: m.title, imdb_id: m.imdb_id || "", poster_url: m.poster_url || "",
       magnet_uri: m.magnet_uri, info_hash: m.info_hash, file_idx: m.file_idx?.toString() ?? "", quality_tag: m.quality_tag || "", notes: m.notes || "",
@@ -500,6 +581,43 @@ export default function Dashboard() {
                   </button>
                 </div>
               </div>
+              {noMatches && (
+                <div className="space-y-3 rounded-lg border border-amber-700/70 bg-amber-950/20 p-3">
+                  <div className="text-xs text-amber-200">
+                    No Cinemeta title match found for the auto-detected type. Retry as the other media type or look up an IMDb ID directly.
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-300">Retry search as:</span>
+                    {(["movie", "series"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => retryLookup(t)}
+                        disabled={detecting || !magForm.magnet_uri}
+                        className={`rounded-lg border px-3 py-1 text-xs capitalize disabled:opacity-50 ${retryType === t ? "border-cyan-400 bg-cyan-900/40 text-cyan-100" : "border-slate-600 bg-slate-800 text-slate-200 hover:border-cyan-500"}`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      placeholder="Direct IMDb ID (tt...)"
+                      value={directImdbId}
+                      onChange={(e) => setDirectImdbId(e.target.value)}
+                      className="min-w-[180px] flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => lookupImdbId(directImdbId)}
+                      disabled={detecting || !directImdbId.trim()}
+                      className="whitespace-nowrap bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-50"
+                    >
+                      Lookup IMDb ID
+                    </button>
+                  </div>
+                </div>
+              )}
               {candidates.length > 1 && (
                 <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-3">
                   <div className="mb-2 text-xs font-medium text-slate-300">Switch match</div>
@@ -548,7 +666,7 @@ export default function Dashboard() {
               <div className="text-xs text-slate-500">Pasting a magnet automatically cleans the title, searches Cinemeta, and fills IMDb ID, poster, background, logo, year, runtime, rating, synopsis, genres, cast, directors, and trailer. Use "Switch match" to pick another result, or edit any field manually.</div>
               <div className="flex gap-2">
                 <button disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white" type="submit">{magForm.id ? "Update Magnet" : "Save Magnet"}</button>
-                {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => { titleManualRef.current = false; autoTitleRef.current = ""; lookupSeq.current++; setCandidates([]); setMagForm(emptyMagnet); }}>Cancel</button>}
+                {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => { titleManualRef.current = false; autoTitleRef.current = ""; lookupSeq.current++; setCandidates([]); setNoMatches(false); setDirectImdbId(""); setMagForm(emptyMagnet); }}>Cancel</button>}
               </div>
             </form>
           </div>

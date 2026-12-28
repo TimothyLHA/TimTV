@@ -6,23 +6,37 @@ import type { MediaType } from "@/lib/types";
 async function handleLookup(body: Record<string, unknown>) {
   const imdbId = String(body?.imdb_id || "").trim();
   if (/^tt\d+$/.test(imdbId)) {
-    const type: MediaType = body?.media_type === "series" ? "series" : "movie";
+    const requestedType: MediaType = body?.media_type === "series" ? "series" : "movie";
+    let type: MediaType = requestedType;
     let meta = await fetchCinemetaMeta(type, imdbId);
-    if (!meta) meta = await fetchCinemetaMeta(type === "movie" ? "series" : "movie", imdbId);
+    if (!meta) {
+      type = requestedType === "movie" ? "series" : "movie";
+      meta = await fetchCinemetaMeta(type, imdbId);
+    }
     if (!meta) return NextResponse.json({ error: "Cinemeta metadata not found for this IMDb ID" }, { status: 404 });
     return NextResponse.json({
       media_type: type,
       metadata: normalizeCinemetaMeta(type, meta),
-      candidates: []
+      candidates: [],
+      retry: false
     });
   }
 
   const magnetUri = String(body?.magnet_uri || "").trim();
   if (!magnetUri) return NextResponse.json({ error: "Provide magnet_uri or imdb_id" }, { status: 400 });
+  // Only pass media_type when explicitly supplied so auto-detection can run,
+  // and so the admin retry toggle searches the chosen type strictly.
   const requestedType: MediaType | undefined =
     body?.media_type === "movie" || body?.media_type === "series" ? body.media_type : undefined;
 
   const result = await lookupMagnetMetadata(magnetUri, requestedType);
+  // If no candidates found, add retry flag for admin UI
+  if (!result.candidates.length) {
+    return NextResponse.json({
+      ...result,
+      retry: true
+    });
+  }
   return NextResponse.json(result);
 }
 

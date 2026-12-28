@@ -1,5 +1,5 @@
 import { extractCleanTitleFromMagnet, parseMagnet } from "@/lib/magnet";
-import { fetchCinemetaMeta, normalizeDirector, pickTrailerYtId, searchCinemeta, type CinemetaMeta } from "@/lib/cinemeta";
+import { fetchCinemetaMeta, normalizeDirector, normalizeSearchQuery, pickTrailerYtId, searchCinemeta, type CinemetaMeta } from "@/lib/cinemeta";
 import { slugify } from "@/lib/detect";
 import type { MediaType } from "@/lib/types";
 
@@ -99,23 +99,25 @@ export async function searchCinemetaBestMatch(type: MediaType, title: string, ye
 }
 
 export function detectTypeFromMagnet(rawName: string): MediaType {
-  if (/\b(?:s\d{1,2}e\d{1,2}|\d{1,2}x\d{1,2}|season\s*\d{1,2}|episode\s*\d{1,2})\b/i.test(rawName)) return "series";
-  return "movie";
+  return /\bs\d{1,2}e\d{1,2}\b/i.test(rawName) ? "series" : "movie";
 }
 
 export async function lookupMagnetMetadata(magnetUri: string, requestedType?: MediaType): Promise<LookupResult> {
-  const parsed = parseMagnet(magnetUri);
   const clean = extractCleanTitleFromMagnet(magnetUri);
   if (!clean.title) throw new Error("Could not extract a title from the magnet link");
 
   const primaryType: MediaType = requestedType || detectTypeFromMagnet(clean.rawName);
   const secondaryType: MediaType = primaryType === "movie" ? "series" : "movie";
+  const searchQuery = normalizeSearchQuery(clean.title) || clean.title;
 
   let type = primaryType;
-  let results = await searchCinemeta(type, clean.title);
-  if (!results.length) {
+  let results: CinemetaMeta[] = await searchCinemeta(type, searchQuery);
+  // When the caller explicitly requests a media type (e.g. the admin retry toggle),
+  // honour it strictly instead of silently swapping to the other type.
+  if (!results.length && !requestedType) {
+    console.info(`[lookup-magnet] no ${type} candidates for "${searchQuery}", retrying ${secondaryType}`);
     type = secondaryType;
-    results = await searchCinemeta(type, clean.title);
+    results = await searchCinemeta(type, searchQuery);
   }
 
   const best = pickBestMatch(results, clean.title, clean.year);

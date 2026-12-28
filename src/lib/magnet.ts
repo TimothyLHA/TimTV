@@ -68,11 +68,13 @@ const KNOWN_GROUPS = [
   "SHADOW", "SKY", "W4NK3R", "FILM", "MOVIES", "HD", "CAM", "TS"
 ];
 
+// Separators (. _ -) are normalised to spaces before these run, so each token
+// boundary allows spaces as well as punctuation (e.g. "WEB DL", "H 264").
 const RELEASE_TAG_PATTERNS: RegExp[] = [
-  /\b(?:2160p|1080p|720p|480p|360p|4k|uhd|hdr10\+|hdr10|hdr|dolby\s*vision|\bdv\b|10bit|8bit|12bit)\b/gi,
-  /\b(?:remux|web-?dl|web-?rip|bluray|blu-?ray|brrip|bdrip|bd25|bd50|dvd|hdtv|hdrip|cam|telesync|screener|r5)\b/gi,
-  /\b(?:x264|x265|h264|h265|hevc|av1|avc|vc-?1|mpeg-?2)\b/gi,
-  /\b(?:aac|ac3|eac3|ddp|dd\+?|dts-?hd|dts|atmos|truehd|flac|mp3|5\.1|7\.1|2\.0|dual|multi)\b/gi,
+  /\b(?:2160p|1080p|720p|480p|360p|4k|uhd|hdr10\+|hdr10|hdr|dolby[\s-]*vision|\bdv\b|10bit|8bit|12bit)\b/gi,
+  /\b(?:remux|web[\s-]?dl|web[\s-]?rip|blu[\s-]?ray|brrip|bdrip|bd25|bd50|dvd|hdtv|hdrip|cam|telesync|screener|r5)\b/gi,
+  /\b(?:x[\s.]?264|x[\s.]?265|h[\s.]?264|h[\s.]?265|hevc|av1|avc|vc[\s-]?1|mpeg[\s-]?2)\b/gi,
+  /\b(?:aac|ac3|eac3|ddp?[\s.]?[257][\s.]?1|ddp?|dd\+?|dts[\s-]?hd|dts|atmos|truehd|flac|mp3|[257][\s.]?1|[248][\s.]?0|dual|multi)\b/gi,
   /\b(?:proper|repack|rerip|unrated|director'?s\s*cut|open\s*matte|complete|internal|limited|retail|extended)\b/gi,
   /\b(?:s\d{1,2}e\d{1,2}(?:e\d{1,2})?|\d{1,2}x\d{1,2}|season\s*\d{1,2}|episode\s*\d{1,2}|e\d{1,2})\b/gi
 ];
