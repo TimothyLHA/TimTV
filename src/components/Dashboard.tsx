@@ -19,6 +19,44 @@ type MagnetForm = {
 
 const emptyMagnet: MagnetForm = { category_id: "", title: "", imdb_id: "", poster_url: "", magnet_uri: "", info_hash: "", file_idx: "", quality_tag: "", notes: "" };
 
+function detectMediaType(name: string): "movie" | "series" {
+  return /\b(S\d{1,2}E\d{1,2}|Season\s?\d+|Episode\s?\d+|Complete\s+Series)\b/i.test(name) ? "series" : "movie";
+}
+
+function detectQualityTag(name: string): string {
+  const tags: string[] = [];
+  if (/\b(2160p|4k|uhd)\b/i.test(name)) tags.push("4K");
+  if (/\b(imax)\b/i.test(name)) tags.push("IMAX");
+  if (/\b(dolby[ ._-]?vision|\bdv\b)\b/i.test(name)) tags.push("Dolby Vision");
+  if (/\b(HDR10\+|HDR10|HDR)\b/i.test(name)) tags.push(name.match(/\b(HDR10\+|HDR10|HDR)\b/i)?.[0] || "HDR");
+  if (/\b(1080p)\b/i.test(name)) tags.push("1080p");
+  if (/\b(720p)\b/i.test(name)) tags.push("720p");
+  if (/\b(REMUX)\b/i.test(name)) tags.push("Remux");
+  if (/\b(WEB[-_. ]?DL|WEBRip)\b/i.test(name)) tags.push("WEB");
+  if (/\b(BluRay|BDRip)\b/i.test(name)) tags.push("BluRay");
+  return Array.from(new Set(tags)).join(" ");
+}
+
+function suggestCategory(categories: Category[], name: string, mediaType: "movie" | "series") {
+  const lower = name.toLowerCase();
+  const pool = categories.filter((c) => c.media_type === mediaType);
+  const rules: Array<{ test: (s: string) => boolean; slugHints: string[]; nameHints: string[] }> = [
+    { test: (s) => /dolby.?vision|\bdv\b/.test(s) || /2160p|4k|uhd/.test(s) && /hdr|dv/.test(s), slugHints: ["4k", "dolby", "vision"], nameHints: ["dolby", "vision", "4k"] },
+    { test: (s) => /imax/.test(s), slugHints: ["imax"], nameHints: ["imax"] },
+    { test: (s) => /2160p|4k|uhd/.test(s), slugHints: ["4k", "uhd"], nameHints: ["4k", "uhd"] },
+    { test: (s) => /1080p/.test(s), slugHints: ["1080p"], nameHints: ["1080p"] },
+  ];
+  for (const rule of rules) {
+    if (rule.test(lower)) {
+      const match = pool.find((c) => rule.slugHints.some((h) => c.slug.includes(h)) || rule.nameHints.some((h) => c.name.toLowerCase().includes(h)));
+      if (match) return match.id;
+    }
+  }
+  const watchLater = pool.find((c) => c.slug.includes("watch-later") || c.name.toLowerCase().includes("watch later"));
+  if (watchLater) return watchLater.id;
+  return pool[0]?.id || "";
+}
+
 async function api<T>(path: string, opts: RequestInit = {}, adminSecret?: string): Promise<T> {
   const headers = new Headers(opts.headers || {});
   if (!headers.has("Content-Type") && opts.body) headers.set("Content-Type", "application/json");
@@ -62,12 +100,23 @@ export default function Dashboard() {
 
   function onMagnetUriChange(value: string) {
     const parsed = parseMagnet(value);
-    setMagForm((prev) => ({
-      ...prev,
-      magnet_uri: value,
-      info_hash: parsed.infoHash || prev.info_hash,
-      title: prev.title || parsed.displayName || ""
-    }));
+    const name = (parsed.displayName || "").trim();
+    const mediaType = name ? detectMediaType(name) : null;
+    const suggestedQuality = name ? detectQualityTag(name) : "";
+    const compatibleCategories = mediaType ? categories.filter((c) => c.media_type === mediaType) : categories;
+    setMagForm((prev) => {
+      const currentCategory = categories.find((c) => c.id === prev.category_id);
+      const categoryStillValid = currentCategory ? compatibleCategories.some((c) => c.id === currentCategory.id) : false;
+      const suggestedCategoryId = name ? suggestCategory(categories, name, mediaType || "movie") : "";
+      return {
+        ...prev,
+        magnet_uri: value,
+        info_hash: parsed.infoHash || (value ? prev.info_hash : ""),
+        title: prev.title || name || "",
+        quality_tag: prev.quality_tag || suggestedQuality,
+        category_id: prev.category_id && categoryStillValid ? prev.category_id : (suggestedCategoryId || prev.category_id)
+      };
+    });
   }
 
   async function copy(text: string, label: string) {
@@ -209,6 +258,7 @@ export default function Dashboard() {
               </div>
               <textarea placeholder="Notes" value={magForm.notes} onChange={(e) => setMagForm({ ...magForm, notes: e.target.value })} rows={2} />
               <div className="text-xs text-slate-400">Parsed hash: <span className="font-mono text-slate-200">{magForm.info_hash || "(none)"}</span>{selectedCategoryName ? ` · Category: ${selectedCategoryName}` : ""}</div>
+              <div className="text-xs text-slate-500">Auto-detect: title/hash from magnet `dn`/`xt`, quality tag from name, and category suggestion (4K/DV/IMAX/series) when a matching category exists.</div>
               <div className="flex gap-2">
                 <button disabled={busy} className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white" type="submit">{magForm.id ? "Update Magnet" : "Save Magnet"}</button>
                 {magForm.id && <button type="button" className="bg-slate-700 hover:bg-slate-600" onClick={() => setMagForm(emptyMagnet)}>Cancel</button>}
