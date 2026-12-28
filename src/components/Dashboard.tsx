@@ -156,13 +156,13 @@ export default function Dashboard() {
     setBusy(true); setErr(null);
     try {
       const type = selectedCategoryType;
-      const res = await fetch(`https://v3-cinemeta.strem.fun/meta/${type}/${encodeURIComponent(imdb)}.json`);
-      if (!res.ok) throw new Error(`Cinemeta lookup failed (${res.status})`);
-      const json = await res.json();
-      const meta = json?.meta;
+      const res = await fetch(`/api/cinemeta/${type}/${encodeURIComponent(imdb)}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((json as any)?.error || `Cinemeta lookup failed (${res.status})`);
+      const meta = (json as any)?.meta;
       if (!meta) throw new Error("No Cinemeta metadata found");
       const directors = Array.isArray(meta.director) ? meta.director : (meta.director ? [meta.director] : []);
-      const trailer = (meta.trailers || []).find((t: any) => t?.source)?.source || "";
+      const trailer = meta.trailer_yt_id || (meta.trailers || []).find((t: any) => t?.source)?.source || "";
       setMagForm((prev) => ({
         ...prev,
         title: prev.title || meta.name || "",
@@ -179,7 +179,7 @@ export default function Dashboard() {
         trailer_yt_id: prev.trailer_yt_id || trailer,
       }));
       setMsg("Cinemeta metadata auto-filled");
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    } catch (e: any) { setErr(e.message || "Failed to fetch Cinemeta metadata"); } finally { setBusy(false); }
   }
 
   async function openPreview(m: SavedMagnet) {
