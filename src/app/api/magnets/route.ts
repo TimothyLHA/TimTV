@@ -7,7 +7,7 @@ import { getErrorMessage } from "@/lib/errors";
 export async function GET(req: NextRequest) {
   try {
     const categoryId = req.nextUrl.searchParams.get("category_id");
-    const supabase = getPublicSupabase();
+    const supabase = getServiceSupabase();
     let query = supabase.from("saved_magnets").select("*, categories(id,slug,name,media_type)").order("created_at", { ascending: false });
     if (categoryId) query = query.eq("category_id", categoryId);
     const { data, error } = await query;

@@ -29,6 +29,22 @@ create index if not exists idx_saved_magnets_category_id on public.saved_magnets
 create index if not exists idx_saved_magnets_imdb_id on public.saved_magnets(imdb_id);
 create index if not exists idx_saved_magnets_info_hash on public.saved_magnets(info_hash);
 
+-- Public read access for Stremio endpoints/dashboard reads.
+-- Writes are performed only by server routes using SUPABASE_SERVICE_ROLE_KEY + ADMIN_SECRET.
+grant usage on schema public to anon, authenticated;
+grant select on table public.categories, public.saved_magnets to anon, authenticated;
+
+alter table public.categories enable row level security;
+alter table public.saved_magnets enable row level security;
+
+drop policy if exists "public_read_categories" on public.categories;
+create policy "public_read_categories" on public.categories
+  for select to anon, authenticated using (true);
+
+drop policy if exists "public_read_saved_magnets" on public.saved_magnets;
+create policy "public_read_saved_magnets" on public.saved_magnets
+  for select to anon, authenticated using (true);
+
 insert into public.categories (slug, name, media_type, sort_order)
 values
   ('4k-dolby-vision', '4K Dolby Vision', 'movie', 10),

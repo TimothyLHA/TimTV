@@ -5,7 +5,7 @@ import { getErrorMessage } from "@/lib/errors";
 
 export async function GET() {
   try {
-    const supabase = getPublicSupabase();
+    const supabase = getServiceSupabase();
     const { data, error } = await supabase.from("categories").select("*").order("sort_order", { ascending: true }).order("name", { ascending: true });
     if (error) throw error;
     return NextResponse.json({ categories: data || [] });

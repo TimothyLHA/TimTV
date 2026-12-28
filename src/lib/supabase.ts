@@ -7,7 +7,10 @@ function getEnv(name: string): string {
 }
 
 export function getPublicSupabase() {
-  return createClient(getEnv("NEXT_PUBLIC_SUPABASE_URL"), getEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY"), {
+  const url = getEnv("NEXT_PUBLIC_SUPABASE_URL");
+  // Prefer service role on server for reliable reads (public catalog data) when available.
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || getEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+  return createClient(url, key, {
     auth: { persistSession: false }
   });
 }
