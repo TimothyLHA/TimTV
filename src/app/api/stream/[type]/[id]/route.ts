@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getPublicSupabase } from "@/lib/supabase";
+import { getServiceSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 import { parseMagnet } from "@/lib/magnet";
@@ -15,7 +15,7 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
     const type = params.type as MediaType;
     if (type !== "movie" && type !== "series") return jsonWithCors({ streams: [] });
     const { imdbId, uuid } = parseId(params.id);
-    const supabase = getPublicSupabase();
+    const supabase = getServiceSupabase();
     let query = supabase
       .from("saved_magnets")
       .select("id,title,imdb_id,magnet_uri,info_hash,file_idx,quality_tag,notes,categories!inner(media_type)")

@@ -1,11 +1,11 @@
-import { getPublicSupabase } from "@/lib/supabase";
+import { getServiceSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
 import type { Category, StremioManifest } from "@/lib/types";
 import { getErrorMessage } from "@/lib/errors";
 
 export async function GET() {
   try {
-    const supabase = getPublicSupabase();
+    const supabase = getServiceSupabase();
     const { data, error } = await supabase
       .from("categories")
       .select("slug,name,media_type,sort_order")

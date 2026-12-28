@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getPublicSupabase } from "@/lib/supabase";
+import { getServiceSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 
@@ -7,7 +7,7 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
   try {
     const type = params.type as MediaType;
     if (type !== "movie" && type !== "series") return jsonWithCors({ metas: [] });
-    const supabase = getPublicSupabase();
+    const supabase = getServiceSupabase();
     const { data: category, error: catErr } = await supabase
       .from("categories")
       .select("id,slug,name,media_type")
