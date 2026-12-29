@@ -102,6 +102,28 @@ export function detectTypeFromMagnet(rawName: string): MediaType {
   return /\bs\d{1,2}e\d{1,2}\b/i.test(rawName) ? "series" : "movie";
 }
 
+function buildQueryVariants(title: string): string[] {
+  const base = normalizeSearchQuery(title) || title.trim();
+  const variants = new Set<string>();
+  if (base) variants.add(base);
+  const noColon = base.split(":")[0].trim();
+  if (noColon && noColon !== base) variants.add(noColon);
+  const noDash = base.split(" - ")[0].trim();
+  if (noDash && noDash !== base) variants.add(noDash);
+  const words = base.split(/\s+/).filter(Boolean);
+  if (words.length > 5) variants.add(words.slice(0, 5).join(" "));
+  if (words.length > 3) variants.add(words.slice(0, 3).join(" "));
+  return Array.from(variants).filter((v) => v.length >= 2);
+}
+
+async function searchWithFallback(type: MediaType, title: string): Promise<CinemetaMeta[]> {
+  for (const q of buildQueryVariants(title)) {
+    const results = await searchCinemeta(type, q);
+    if (results.length) return results;
+  }
+  return [];
+}
+
 export async function lookupMagnetMetadata(magnetUri: string, requestedType?: MediaType): Promise<LookupResult> {
   const clean = extractCleanTitleFromMagnet(magnetUri);
   if (!clean.title) throw new Error("Could not extract a title from the magnet link");
@@ -111,13 +133,13 @@ export async function lookupMagnetMetadata(magnetUri: string, requestedType?: Me
   const searchQuery = normalizeSearchQuery(clean.title) || clean.title;
 
   let type = primaryType;
-  let results: CinemetaMeta[] = await searchCinemeta(type, searchQuery);
+  let results: CinemetaMeta[] = await searchWithFallback(type, clean.title);
   // When the caller explicitly requests a media type (e.g. the admin retry toggle),
   // honour it strictly instead of silently swapping to the other type.
   if (!results.length && !requestedType) {
     console.info(`[lookup-magnet] no ${type} candidates for "${searchQuery}", retrying ${secondaryType}`);
     type = secondaryType;
-    results = await searchCinemeta(type, searchQuery);
+    results = await searchWithFallback(type, clean.title);
   }
 
   const best = pickBestMatch(results, clean.title, clean.year);
