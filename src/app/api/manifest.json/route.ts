@@ -15,6 +15,7 @@ export async function GET() {
 
     const categories = (data || []) as Pick<Category, "slug" | "name" | "media_type" | "sort_order">[];
 
+    const sortExtra = { name: "sort", options: ["A-Z", "Z-A", "Newest Year", "Oldest Year"], isRequired: false };
     const manifest: StremioManifest = {
       id: "com.timothylha.timtv",
       version: "1.0.0",
@@ -22,7 +23,12 @@ export async function GET() {
       description: "Personal Stremio add-on backed by a Supabase magnet vault.",
       resources: ["catalog", "meta", "stream"],
       types: ["movie", "series"],
-      catalogs: categories.map((c) => ({ type: c.media_type, id: c.slug, name: c.name })),
+      catalogs: categories.map((c) => ({
+        type: c.media_type,
+        id: c.slug,
+        name: c.name,
+        extra: [sortExtra]
+      })),
       idPrefixes: ["tt"],
       behaviorHints: { configurable: false, configurationRequired: false }
     };

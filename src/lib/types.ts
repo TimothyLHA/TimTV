@@ -34,6 +34,19 @@ export interface SavedMagnet {
   categories?: Pick<Category, "id" | "slug" | "name" | "media_type"> | null;
 }
 
+export interface StremioManifestExtra {
+  name: string;
+  options?: string[];
+  isRequired?: boolean;
+}
+
+export interface StremioManifestCatalog {
+  type: MediaType;
+  id: string;
+  name: string;
+  extra?: StremioManifestExtra[];
+}
+
 export interface StremioManifest {
   id: string;
   version: string;
@@ -41,7 +54,7 @@ export interface StremioManifest {
   description: string;
   resources: string[];
   types: MediaType[];
-  catalogs: { type: MediaType; id: string; name: string }[];
+  catalogs: StremioManifestCatalog[];
   idPrefixes: string[];
   behaviorHints: { configurable: boolean; configurationRequired: boolean };
 }
