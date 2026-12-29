@@ -24,10 +24,12 @@ async function handleLookup(body: Record<string, unknown>) {
 
   const magnetUri = String(body?.magnet_uri || "").trim();
   if (!magnetUri) return NextResponse.json({ error: "Provide magnet_uri or imdb_id" }, { status: 400 });
-  // Only pass media_type when explicitly supplied so auto-detection can run,
-  // and so the admin retry toggle searches the chosen type strictly.
+  // Only pass media_type when explicitly supplied so auto-detection can run
+  // (default movie, then retry series if no candidates). Admin retry toggle
+  // sends an explicit media_type to search that type strictly.
+  const rawType = String(body?.media_type || "").trim().toLowerCase();
   const requestedType: MediaType | undefined =
-    body?.media_type === "movie" || body?.media_type === "series" ? body.media_type : undefined;
+    rawType === "movie" || rawType === "series" ? (rawType as MediaType) : undefined;
 
   const result = await lookupMagnetMetadata(magnetUri, requestedType);
   // If no candidates found, add retry flag for admin UI

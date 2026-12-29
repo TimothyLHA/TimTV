@@ -3,10 +3,13 @@
 import { useState } from "react";
 import type { LookupCandidate, LookupResult } from "@/lib/lookup";
 
+type LookupResponse = LookupResult & { retry?: boolean };
+
 export default function TestMagnetPage() {
   const [magnetUri, setMagnetUri] = useState("");
-  const [mediaType, setMediaType] = useState("");
-  const [result, setResult] = useState<LookupResult | null>(null);
+  const [mediaType, setMediaType] = useState<"movie" | "series">("movie");
+  const [imdbId, setImdbId] = useState("");
+  const [result, setResult] = useState<LookupResponse | null>(null);
   const [selected, setSelected] = useState<LookupResult["metadata"] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,8 +25,10 @@ export default function TestMagnetPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || `Lookup failed (${res.status})`);
-      setResult(json as LookupResult);
+      setResult(json as LookupResponse);
       setSelected(json.metadata);
+      if (json.media_type === "movie" || json.media_type === "series") setMediaType(json.media_type);
+      if (json?.metadata?.imdb_id) setImdbId(json.metadata.imdb_id);
     } catch (e: any) {
       setError(e.message || "Lookup failed");
     } finally {
@@ -33,6 +38,12 @@ export default function TestMagnetPage() {
 
   async function switchCandidate(c: LookupCandidate) {
     await lookup({ imdb_id: c.imdb_id, media_type: c.media_type });
+  }
+
+  async function lookupByImdb() {
+    const id = imdbId.trim().match(/tt\d+/i)?.[0]?.toLowerCase() || "";
+    if (!id) { setError("Enter a valid IMDb ID (tt...)"); return; }
+    await lookup({ imdb_id: id, media_type: mediaType });
   }
 
   const meta = selected || result?.metadata || null;
@@ -67,22 +78,45 @@ export default function TestMagnetPage() {
             rows={3}
             className="w-full"
           />
-          <div className="flex flex-wrap items-center gap-3">
-            <select value={mediaType} onChange={(e) => setMediaType(e.target.value)}>
-              <option value="">Auto-detect type</option>
-              <option value="movie">movie</option>
-              <option value="series">series</option>
-            </select>
-            <button
-              type="button"
-              className="bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 text-white"
-              onClick={() => lookup({ magnet_uri: magnetUri.trim(), ...(mediaType ? { media_type: mediaType } : {}) })}
-              disabled={loading || !magnetUri.trim()}
-            >
-              {loading ? "Loading..." : "Load Magnet"}
-            </button>
-            {loading && <span className="text-xs text-cyan-300">Calling Cinemeta...</span>}
-          </div>
+              <div className="flex flex-wrap items-center gap-3">
+              <select value={mediaType} onChange={(e) => setMediaType(e.target.value as "movie" | "series")}>
+                <option value="movie">movie</option>
+                <option value="series">series</option>
+              </select>
+              <button
+                type="button"
+                className="bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 text-white"
+                onClick={() => lookup({ magnet_uri: magnetUri.trim() })}
+                disabled={loading || !magnetUri.trim()}
+              >
+                {loading ? "Loading..." : "Load Magnet"}
+              </button>
+              <button
+                type="button"
+                className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50"
+                onClick={() => lookup({ magnet_uri: magnetUri.trim(), media_type: mediaType })}
+                disabled={loading || !magnetUri.trim()}
+              >
+                Retry as {mediaType}
+              </button>
+              {loading && <span className="text-xs text-cyan-300">Calling Cinemeta...</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                placeholder="Direct IMDb ID (tt...)"
+                value={imdbId}
+                onChange={(e) => setImdbId(e.target.value)}
+                className="min-w-[180px] flex-1"
+              />
+              <button
+                type="button"
+                className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white"
+                onClick={lookupByImdb}
+                disabled={loading || !imdbId.trim()}
+              >
+                Lookup IMDb ID
+              </button>
+            </div>
           {error && <div className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</div>}
         </section>
 
@@ -94,6 +128,9 @@ export default function TestMagnetPage() {
               <div><span className="text-slate-400">Media type:</span> <span className="font-medium">{result.media_type}</span></div>
               <div><span className="text-slate-400">Year:</span> <span className="font-medium">{result.release_year || "-"}</span></div>
               <div><span className="text-slate-400">Candidates:</span> <span className="font-medium">{result.candidates.length}</span></div>
+              {"retry" in result && (result as any).retry && (
+                <div className="sm:col-span-2 text-amber-300">No Cinemeta title match found. Try "Retry as movie/series" or use a direct IMDb ID.</div>
+              )}
             </div>
           </section>
         )}
