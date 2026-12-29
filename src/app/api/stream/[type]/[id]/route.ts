@@ -32,6 +32,7 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
       const parsed = parseMagnet(row.magnet_uri);
       const infoHash = (parsed.infoHash || row.info_hash || "").toLowerCase();
       const stream: Record<string, unknown> = {
+        name: "TimTV",
         infoHash,
         title: parsed.displayName || row.title || "Untitled",
         sources: parsed.trackers.map((t) => `tracker:${t}`)

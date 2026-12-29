@@ -5,6 +5,28 @@ import { fetchCinemetaMeta, normalizeDirector, pickTrailerYtId } from "@/lib/cin
 import { searchCinemetaBestMatch } from "@/lib/lookup";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 
+function cinemetaToStremioMeta(type: MediaType, imdbId: string, cinemeta: NonNullable<Awaited<ReturnType<typeof fetchCinemetaMeta>>>) {
+  const meta: Record<string, unknown> = {
+    id: imdbId,
+    type,
+    name: cinemeta.name || "Untitled",
+    poster: cinemeta.poster || undefined,
+    background: cinemeta.background || cinemeta.poster || undefined,
+    description: cinemeta.description || undefined,
+    releaseInfo: cinemeta.releaseInfo || undefined
+  };
+  if (cinemeta.logo) meta.logo = cinemeta.logo;
+  if (cinemeta.runtime) meta.runtime = cinemeta.runtime;
+  if (cinemeta.imdbRating) meta.imdbRating = cinemeta.imdbRating;
+  if (cinemeta.genres?.length) meta.genres = cinemeta.genres;
+  if (cinemeta.cast?.length) meta.cast = cinemeta.cast;
+  const directors = normalizeDirector(cinemeta.director);
+  if (directors.length) meta.director = directors;
+  const trailerYtId = pickTrailerYtId(cinemeta);
+  if (trailerYtId) meta.trailers = [{ source: trailerYtId, type: "Trailer" }];
+  return meta;
+}
+
 function parseId(id: string): { imdbId: string | null; uuid: string | null } {
   const imdbMatch = id.match(/^(tt\d+)/i);
   if (imdbMatch) return { imdbId: imdbMatch[1], uuid: null };
@@ -27,7 +49,13 @@ export async function GET(_req: NextRequest, { params }: { params: { type: strin
     query = imdbId ? query.eq("imdb_id", imdbId) : query.eq("id", uuid || "");
     const { data, error } = await query.maybeSingle();
     if (error) throw error;
-    if (!data) return jsonWithCors({ meta: {} }, { status: 404 });
+    if (!data) {
+      if (imdbId) {
+        const fallback = await fetchCinemetaMeta(type, imdbId);
+        if (fallback) return jsonWithCors({ meta: cinemetaToStremioMeta(type, imdbId, fallback) });
+      }
+      return jsonWithCors({ meta: {} }, { status: 404 });
+    }
 
     const row = data as unknown as SavedMagnet;
     const imdb = row.imdb_id || (imdbId && imdbId.startsWith("tt") ? imdbId : null);

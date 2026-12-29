@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { getServiceSupabase } from "@/lib/supabase";
 import { jsonWithCors, optionsWithCors } from "@/lib/cors";
 import { genreRank, normalizeGenreList, primaryGenre } from "@/lib/genre";
+import { searchCinemetaBestMatch } from "@/lib/lookup";
 import type { MediaType, SavedMagnet } from "@/lib/types";
 
 export async function GET(req: NextRequest, { params }: { params: { type: string; id: string } }) {
@@ -44,7 +45,14 @@ export async function GET(req: NextRequest, { params }: { params: { type: string
     const seen = new Set<string>();
     const metas: Record<string, unknown>[] = [];
     for (const m of sorted) {
-      const imdbId = (m.imdb_id || "").trim();
+      let imdbId = (m.imdb_id || "").trim();
+      if (!/^tt\d+$/.test(imdbId)) {
+        const candidate = m.title ? await searchCinemetaBestMatch(type, m.title, m.release_year || undefined) : null;
+        imdbId = candidate?.id && /^tt\d+$/.test(candidate.id) ? candidate.id : "";
+        if (imdbId) {
+          await supabase.from("saved_magnets").update({ imdb_id: imdbId }).eq("id", m.id);
+        }
+      }
       if (!/^tt\d+$/.test(imdbId) || seen.has(imdbId)) continue;
       seen.add(imdbId);
       const meta: Record<string, unknown> = {
