@@ -11,16 +11,19 @@ function parseYear(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function parseExtraSort(extra: string | undefined): string {
-  if (!extra) return "";
-  const decoded = decodeURIComponent(extra);
-  const parts = decoded.split("&");
-  for (const part of parts) {
-    const [k, ...rest] = part.split("=");
-    if (k === "sort") return rest.join("=").trim();
+function parseExtraParams(extra: string | undefined): Record<string, string> {
+  if (!extra) return {};
+  let decoded = extra;
+  try { decoded = decodeURIComponent(extra); } catch { /* keep raw */ }
+  const result: Record<string, string> = {};
+  for (const part of decoded.split("&")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k && v) result[k] = v;
   }
-  if (decoded.startsWith("sort=")) return decoded.slice("sort=".length).trim();
-  return "";
+  return result;
 }
 
 function normalizeSort(raw: string): string {
@@ -61,12 +64,13 @@ export async function handleCatalogRequest(
     if (error) throw error;
 
     const rows = (data || []) as Pick<SavedMagnet, "id" | "title" | "imdb_id" | "poster_url" | "genres" | "release_year" | "imdb_rating">[];
-    const byGenre = (req.nextUrl.searchParams.get("genre") || "").trim().toLowerCase();
-    const filtered = byGenre
+    const extra = parseExtraParams(params.extra);
+    const byGenre = (extra.genre || req.nextUrl.searchParams.get("genre") || "").trim().toLowerCase();
+    const filtered = byGenre && byGenre !== "all"
       ? rows.filter((m) => normalizeGenreList(m.genres).some((g) => g.toLowerCase() === byGenre))
       : rows;
 
-    const rawSort = parseExtraSort(params.extra) || req.nextUrl.searchParams.get("sort") || "";
+    const rawSort = extra.sort || req.nextUrl.searchParams.get("sort") || "";
     const sort = normalizeSort(rawSort);
 
     const sorted = [...filtered];
