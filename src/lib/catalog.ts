@@ -58,17 +58,25 @@ export async function handleCatalogRequest(
 
     const { data, error } = await supabase
       .from("saved_magnets")
-      .select("id,title,imdb_id,poster_url,created_at,genres,release_year,imdb_rating")
+      .select("id,title,imdb_id,poster_url,created_at,genres,release_year,imdb_rating,cast_members")
       .eq("category_id", category.id)
       .order("created_at", { ascending: false });
     if (error) throw error;
 
-    const rows = (data || []) as Pick<SavedMagnet, "id" | "title" | "imdb_id" | "poster_url" | "genres" | "release_year" | "imdb_rating">[];
+    const rows = (data || []) as Pick<SavedMagnet, "id" | "title" | "imdb_id" | "poster_url" | "genres" | "release_year" | "imdb_rating" | "cast_members">[];
     const extra = parseExtraParams(params.extra);
     const byGenre = (extra.genre || req.nextUrl.searchParams.get("genre") || "").trim().toLowerCase();
-    const filtered = byGenre && byGenre !== "all"
-      ? rows.filter((m) => normalizeGenreList(m.genres).some((g) => g.toLowerCase() === byGenre))
-      : rows;
+    const byActor = (extra.actor || req.nextUrl.searchParams.get("actor") || "").trim().toLowerCase();
+    const filtered = rows.filter((m) => {
+      if (byGenre && byGenre !== "all") {
+        if (!normalizeGenreList(m.genres).some((g) => g.toLowerCase() === byGenre)) return false;
+      }
+      if (byActor && byActor !== "all") {
+        const cast = Array.isArray(m.cast_members) ? m.cast_members : [];
+        if (!cast.some((a) => String(a).trim().toLowerCase() === byActor)) return false;
+      }
+      return true;
+    });
 
     const rawSort = extra.sort || req.nextUrl.searchParams.get("sort") || "";
     const sort = normalizeSort(rawSort);

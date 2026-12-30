@@ -16,15 +16,29 @@ export async function GET() {
 
     const categories = (data || []) as Pick<Category, "slug" | "name" | "media_type" | "sort_order">[];
 
-    const { data: genreRows } = await supabase.from("saved_magnets").select("genres").limit(1000);
+    const { data: genreRows } = await supabase.from("saved_magnets").select("genres,cast_members").limit(1000);
     const usedGenres = new Set<string>();
+    const actorCounts = new Map<string, number>();
     for (const row of genreRows || []) {
       for (const g of normalizeGenreList((row as { genres?: unknown }).genres)) usedGenres.add(g);
+      const cast = (row as { cast_members?: unknown }).cast_members;
+      if (Array.isArray(cast)) {
+        for (const a of cast) {
+          const name = String(a ?? "").trim().replace(/\s+/g, " ");
+          if (!name) continue;
+          actorCounts.set(name, (actorCounts.get(name) || 0) + 1);
+        }
+      }
     }
     const genreOptions = Array.from(new Set([...CANONICAL_GENRES, ...usedGenres]))
       .sort((a, b) => genreRank(a) - genreRank(b) || a.localeCompare(b));
+    const actorOptions = Array.from(actorCounts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 100)
+      .map(([name]) => name);
     const sortExtra = { name: "sort", options: ["A-Z", "Z-A", "Newest Year", "Oldest Year"], isRequired: false };
     const genreExtra = { name: "genre", options: genreOptions, isRequired: false };
+    const actorExtra = { name: "actor", options: actorOptions, isRequired: false };
     const manifest: StremioManifest = {
       id: "com.timothylha.timtv",
       version: "1.0.0",
@@ -36,7 +50,7 @@ export async function GET() {
         type: c.media_type,
         id: c.slug,
         name: c.name,
-        extra: [sortExtra, genreExtra]
+        extra: actorOptions.length ? [sortExtra, genreExtra, actorExtra] : [sortExtra, genreExtra]
       })),
       idPrefixes: ["tt"],
       behaviorHints: { configurable: false, configurationRequired: false }
